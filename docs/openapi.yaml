@@ -1,0 +1,537 @@
+openapi: 3.0.3
+info:
+  title: Outreach API
+  version: 0.1.0
+  description: >
+    Cold-email tool for startups in India. Single-session demo, no auth.
+    The API never sends mail to real founders: "test-send" delivers only to
+    the configured TEST_RECIPIENT through Mailpit.
+servers:
+  - url: http://localhost:8080/api/v1
+
+paths:
+  /health:
+    servers:
+      - url: http://localhost:8080   # unversioned, used by container health checks
+    get:
+      summary: Liveness of the API, database and ML service
+      operationId: getHealth
+      responses:
+        "200": { description: All dependencies up, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
+        "503": { description: A dependency is down, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
+
+  /profiles:
+    post:
+      summary: Upload a CV (PDF or DOCX) or create a profile from typed facts
+      operationId: createProfile
+      description: >
+        multipart/form-data with a `file` part (max 5 MB), or application/json
+        with `facts`. The ML service extracts facts; nothing is matched until
+        the profile is confirmed.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+          application/json:
+            schema:
+              type: object
+              required: [facts]
+              properties:
+                facts: { $ref: "#/components/schemas/ProfileFacts" }
+      responses:
+        "201": { description: Profile created, content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /profiles/{profileId}:
+    parameters: [ { $ref: "#/components/parameters/ProfileId" } ]
+    get:
+      summary: Get a profile
+      operationId: getProfile
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Replace the extracted facts with the user's edits
+      operationId: updateProfile
+      description: Clears confirmed_at, so the profile must be confirmed again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [facts]
+              properties:
+                facts: { $ref: "#/components/schemas/ProfileFacts" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Delete a profile and everything derived from it
+      operationId: deleteProfile
+      description: Removes the profile, its matches, drafts, outreach rows and events.
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /profiles/{profileId}/confirm:
+    parameters: [ { $ref: "#/components/parameters/ProfileId" } ]
+    post:
+      summary: Confirm the facts so matching can run
+      operationId: confirmProfile
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /profiles/{profileId}/matches:
+    parameters: [ { $ref: "#/components/parameters/ProfileId" } ]
+    post:
+      summary: Compute (or recompute) ranked matches for a confirmed profile
+      operationId: runMatching
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                limit: { type: integer, minimum: 1, maximum: 50, default: 10 }
+      responses:
+        "200": { description: Ranked matches, best first, content: { application/json: { schema: { $ref: "#/components/schemas/MatchList" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: Profile is not confirmed, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    get:
+      summary: Get the stored matches without recomputing
+      operationId: listMatches
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/MatchList" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /founders/{founderId}:
+    parameters: [ { $ref: "#/components/parameters/FounderId" } ]
+    get:
+      summary: Founder profile view, with their startup and the source of each fact
+      operationId: getFounder
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/FounderDetail" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /matches/{matchId}/draft:
+    parameters: [ { $ref: "#/components/parameters/MatchId" } ]
+    post:
+      summary: Generate (or regenerate) the email draft for a match
+      operationId: createDraft
+      description: >
+        Generates synchronously with a 20 s cap. If the LLM is unavailable or
+        too slow, the template generator is used and `fallback_reason` is set.
+        Creates the outreach row if missing. If a draft already exists with a
+        non-empty `edited_body`, returns 409 unless `force=true`, so a
+        regenerate never silently discards the user's edits.
+      parameters:
+        - name: force
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200": { description: Draft with validator report, content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: Existing draft has user edits; pass force=true to overwrite, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    get:
+      summary: Get the existing draft for a match
+      operationId: getDraft
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /drafts/{draftId}:
+    parameters: [ { $ref: "#/components/parameters/DraftId" } ]
+    put:
+      summary: Save the user's edits and re-run the validator
+      operationId: updateDraft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [edited_body]
+              properties:
+                subject: { type: string, maxLength: 200 }
+                edited_body: { type: string, maxLength: 5000 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /drafts/{draftId}/test-send:
+    parameters: [ { $ref: "#/components/parameters/DraftId" } ]
+    post:
+      summary: Send the draft to the test recipient only
+      operationId: testSend
+      description: >
+        Always delivers to TEST_RECIPIENT via the configured SMTP server
+        (Mailpit). There is no parameter for a recipient. Sends `edited_body`
+        when non-empty, otherwise `body`. Moves outreach to `test_sent`; this
+        is the only way that status is set.
+      responses:
+        "200": { description: Sent, content: { application/json: { schema: { $ref: "#/components/schemas/TestSendResult" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: Draft has validator issues with severity=error, or no test recipient is configured, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /outreach:
+    get:
+      summary: Tracker board data
+      operationId: listOutreach
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/OutreachStatus" }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: "#/components/schemas/OutreachItem" } }, next_cursor: { type: string, nullable: true } } } } } }
+
+  /outreach/{outreachId}:
+    parameters: [ { $ref: "#/components/parameters/OutreachId" } ]
+    get:
+      summary: One tracker entry with its event timeline
+      operationId: getOutreach
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OutreachDetail" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Change status and/or notes (appends an event)
+      description: >
+        Status may only be set to replied, follow_up or closed. `drafted` and
+        `test_sent` are system-set (draft creation and test-send).
+      operationId: updateOutreach
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                status: { $ref: "#/components/schemas/OutreachManualStatus" }
+                notes: { type: string, maxLength: 2000 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OutreachDetail" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /startups:
+    get:
+      summary: Browse the startup database
+      operationId: listStartups
+      parameters:
+        - { name: q, in: query, description: Substring match on name or one-liner, schema: { type: string } }
+        - { name: sector, in: query, schema: { type: string } }
+        - { name: city, in: query, schema: { type: string } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Startup" } }
+                  next_cursor: { type: string, nullable: true }
+
+  /startups/{startupId}:
+    parameters:
+      - { name: startupId, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      summary: One startup with its founders
+      operationId: getStartup
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Startup"
+                  - type: object
+                    required: [founders]
+                    properties:
+                      founders: { type: array, items: { $ref: "#/components/schemas/Founder" } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /stats:
+    get:
+      summary: Database counts, for the "how many startups, how sourced" note
+      operationId: getStats
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Stats" } } } }
+
+components:
+  parameters:
+    Limit:  { name: limit,  in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+    Cursor: { name: cursor, in: query, description: Opaque value from a previous next_cursor, schema: { type: string } }
+    ProfileId:  { name: profileId,  in: path, required: true, schema: { $ref: "#/components/schemas/PublicId" } }
+    FounderId:  { name: founderId,  in: path, required: true, schema: { type: integer, format: int64 } }
+    MatchId:    { name: matchId,    in: path, required: true, schema: { $ref: "#/components/schemas/PublicId" } }
+    DraftId:    { name: draftId,    in: path, required: true, schema: { $ref: "#/components/schemas/PublicId" } }
+    OutreachId: { name: outreachId, in: path, required: true, schema: { $ref: "#/components/schemas/PublicId" } }
+
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    PublicId:
+      type: string
+      pattern: "^[0-9a-f]{32}$"
+      description: Opaque 128-bit id. Not guessable, so profiles cannot be enumerated.
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [bad_request, not_found, conflict, unsupported_media, too_large, unprocessable, upstream_error, internal]
+        message: { type: string }
+        details: {}
+
+    Health:
+      type: object
+      required: [status, checks]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        checks:
+          type: object
+          additionalProperties: { type: string, enum: [ok, down] }
+
+    Project:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        tech: { type: array, items: { type: string } }
+
+    ProfileFacts:
+      type: object
+      required: [name, college]
+      properties:
+        name: { type: string }
+        college: { type: string }
+        degree: { type: string }
+        grad_year: { type: integer }
+        city: { type: string }
+        skills: { type: array, items: { type: string } }
+        companies: { type: array, items: { type: string } }
+        projects: { type: array, items: { $ref: "#/components/schemas/Project" } }
+        positions: { type: array, items: { type: string } }
+        interests: { type: array, items: { type: string } }
+        achievements: { type: array, items: { type: string } }
+
+    Profile:
+      type: object
+      required: [id, facts, created_at, updated_at]
+      properties:
+        id: { $ref: "#/components/schemas/PublicId" }
+        facts: { $ref: "#/components/schemas/ProfileFacts" }
+        confirmed_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Startup:
+      type: object
+      required: [id, name, domain]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        domain: { type: string }
+        sector: { type: string }
+        stage: { type: string }
+        city: { type: string }
+        one_liner: { type: string }
+        why_picked: { type: string }
+        tech_stack: { type: array, items: { type: string } }
+        founded_year: { type: integer, nullable: true }
+        team_size: { type: string }
+        careers_url: { type: string }
+        source_url: { type: string }
+
+    Experience:
+      type: object
+      properties:
+        company: { type: string }
+        role: { type: string }
+        years: { type: string }
+
+    EmailStatus:
+      type: string
+      enum: [verified, risky, catch_all, invalid, unknown]
+
+    Founder:
+      type: object
+      required: [id, startup_id, name]
+      properties:
+        id: { type: integer, format: int64 }
+        startup_id: { type: integer, format: int64 }
+        name: { type: string }
+        role: { type: string }
+        college: { type: string }
+        past_companies: { type: array, items: { type: string } }
+        experience: { type: array, items: { $ref: "#/components/schemas/Experience" } }
+        city: { type: string }
+        interests: { type: array, items: { type: string } }
+        bio: { type: string }
+        profile_url: { type: string }
+        email: { type: string }
+        email_status: { $ref: "#/components/schemas/EmailStatus" }
+        email_confidence: { type: number, minimum: 0, maximum: 1 }
+        email_checked_at: { type: string, format: date-time, nullable: true }
+        source_urls:
+          type: object
+          description: Field name to the URL it was taken from.
+          additionalProperties: { type: string }
+
+    FounderDetail:
+      allOf:
+        - $ref: "#/components/schemas/Founder"
+        - type: object
+          required: [startup]
+          properties:
+            startup: { $ref: "#/components/schemas/Startup" }
+
+    Hook:
+      type: object
+      required: [kind, label, weight, user_fact, founder_fact]
+      properties:
+        kind: { type: string, enum: [college, city, employer, stack, interest, semantic] }
+        label: { type: string, description: Shown in the UI, e.g. "Both studied at IIT Madras" }
+        weight: { type: number }
+        user_fact: { type: string }
+        founder_fact: { type: string }
+
+    Match:
+      type: object
+      required: [id, profile_id, rank, score, hooks, reason, founder, startup]
+      properties:
+        id: { $ref: "#/components/schemas/PublicId" }
+        profile_id: { $ref: "#/components/schemas/PublicId" }
+        rank: { type: integer, minimum: 1 }
+        score: { type: number }
+        rule_score: { type: number }
+        embed_score: { type: number }
+        hooks: { type: array, items: { $ref: "#/components/schemas/Hook" } }
+        reason: { type: string }
+        founder: { $ref: "#/components/schemas/Founder" }
+        startup: { $ref: "#/components/schemas/Startup" }
+        draft_id: { type: string, pattern: "^[0-9a-f]{32}$", nullable: true }
+
+    MatchList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Match" } }
+
+    ValidatorIssue:
+      type: object
+      required: [claim, message, severity]
+      properties:
+        severity: { type: string, enum: [error, warning], description: Only errors block test-send }
+        claim: { type: string }
+        message: { type: string }
+
+    ValidatorReport:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        issues: { type: array, items: { $ref: "#/components/schemas/ValidatorIssue" } }
+
+    Draft:
+      type: object
+      required: [id, match_id, subject, body, generator, validator_report]
+      properties:
+        id: { $ref: "#/components/schemas/PublicId" }
+        match_id: { $ref: "#/components/schemas/PublicId" }
+        subject: { type: string }
+        body: { type: string, description: "Generated text, never modified by edits. Sending uses edited_body when non-empty, otherwise body." }
+        edited_body: { type: string, description: The user's version; empty until edited }
+        generator: { type: string, enum: [template, llm] }
+        fallback_reason: { type: string, nullable: true, description: Set when the LLM was requested but the template was used }
+        validator_report: { $ref: "#/components/schemas/ValidatorReport" }
+        outreach_id: { $ref: "#/components/schemas/PublicId" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    TestSendResult:
+      type: object
+      required: [sent_to, outreach]
+      properties:
+        sent_to: { type: string, description: Always the configured test recipient }
+        mailpit_url: { type: string, nullable: true }
+        outreach: { $ref: "#/components/schemas/OutreachDetail" }
+
+    OutreachStatus:
+      type: string
+      enum: [drafted, test_sent, replied, follow_up, closed]
+
+    OutreachManualStatus:
+      type: string
+      enum: [replied, follow_up, closed]
+
+    Stats:
+      type: object
+      required: [startups, founders, sources, founders_by_email_status]
+      properties:
+        startups: { type: integer }
+        founders: { type: integer }
+        sources: { type: integer }
+        founders_by_email_status: { type: object, additionalProperties: { type: integer } }
+        startups_by_sector: { type: object, additionalProperties: { type: integer } }
+        startups_by_city: { type: object, additionalProperties: { type: integer } }
+
+    OutreachEvent:
+      type: object
+      required: [id, status, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        status: { $ref: "#/components/schemas/OutreachStatus" }
+        note: { type: string }
+        created_at: { type: string, format: date-time }
+
+    OutreachItem:
+      type: object
+      required: [id, draft_id, status, founder_name, startup_name, updated_at]
+      properties:
+        id: { $ref: "#/components/schemas/PublicId" }
+        draft_id: { $ref: "#/components/schemas/PublicId" }
+        match_id: { $ref: "#/components/schemas/PublicId" }
+        status: { $ref: "#/components/schemas/OutreachStatus" }
+        notes: { type: string }
+        founder_name: { type: string }
+        startup_name: { type: string }
+        subject: { type: string }
+        updated_at: { type: string, format: date-time }
+
+    OutreachDetail:
+      allOf:
+        - $ref: "#/components/schemas/OutreachItem"
+        - type: object
+          required: [events]
+          properties:
+            events: { type: array, items: { $ref: "#/components/schemas/OutreachEvent" } }

@@ -1,0 +1,42 @@
+# Secrets: never commit keys or credentials (the brief forbids it)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local database and uploads (uploaded CVs contain personal data)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+data/*.db
+uploads/
+data/uploads/
+
+# Go
+api-go/bin/
+*.exe
+*.test
+*.out
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+ml-py/models/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+web/.vercel/
+*.tsbuildinfo
+npm-debug.log*
+
+# OS / editor
+.idea/
