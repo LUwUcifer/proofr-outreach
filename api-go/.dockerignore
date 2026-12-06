@@ -1,0 +1,6 @@
+**/*.test
+**/data
+**/coverage.out
+**/.git
+**/.env
+**/.env.*

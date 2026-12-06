@@ -1,0 +1,63 @@
+name: proofr-outreach
+
+services:
+  api:
+    build:
+      context: ./api-go
+    environment:
+      ADDR: ":8080"
+      DB_PATH: "/app/data/outreach.db"
+      ML_URL: "http://ml:8000"
+      ALLOWED_ORIGIN: "${ALLOWED_ORIGIN:-http://localhost:3000}"
+      SMTP_HOST: "mailpit"
+      SMTP_PORT: "1025"
+      TEST_RECIPIENT: "${TEST_RECIPIENT:-demo@example.com}"
+      ALLOW_REAL_SEND: "false"
+    ports:
+      - "8080:8080"
+    volumes:
+      - dbdata:/app/data
+    depends_on:
+      ml:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  ml:
+    build:
+      context: ./ml-py
+    environment:
+      ML_ADDR: "0.0.0.0"
+      ML_PORT: "8000"
+      ENABLE_OLLAMA: "${ENABLE_OLLAMA:-false}"
+      OLLAMA_URL: "${OLLAMA_URL:-http://host.docker.internal:11434}"
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # Web UI
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+
+volumes:
+  dbdata:

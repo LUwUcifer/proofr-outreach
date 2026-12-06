@@ -1,0 +1,1 @@
+"""FastAPI ML service for proofr-outreach."""
