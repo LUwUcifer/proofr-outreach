@@ -65,3 +65,24 @@ func TestJSONColRoundTrip(t *testing.T) {
 		t.Fatal("expected error for int")
 	}
 }
+
+func TestMarshalJSONColNilValues(t *testing.T) {
+	// A nil slice must be stored as [] so it scans back into a slice.
+	s, err := MarshalJSONCol([]string(nil))
+	if err != nil || s != "[]" {
+		t.Fatalf("nil slice: %q %v", s, err)
+	}
+	var list []string
+	if err := ScanJSONCol(s, &list); err != nil {
+		t.Fatalf("nil slice must scan back into a slice: %v", err)
+	}
+	// A nil map must be stored as {}.
+	s, err = MarshalJSONCol(map[string]string(nil))
+	if err != nil || s != "{}" {
+		t.Fatalf("nil map: %q %v", s, err)
+	}
+	var m map[string]string
+	if err := ScanJSONCol(s, &m); err != nil {
+		t.Fatalf("nil map must scan back into a map: %v", err)
+	}
+}

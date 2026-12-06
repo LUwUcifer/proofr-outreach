@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"github.com/luwucifer/proofr-outreach/api-go/internal/config"
 	"github.com/luwucifer/proofr-outreach/api-go/internal/db"
 	"github.com/luwucifer/proofr-outreach/api-go/internal/server"
+	"github.com/luwucifer/proofr-outreach/api-go/internal/store"
 )
 
 func main() {
@@ -42,12 +42,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer func(database *sql.DB) {
-		err := database.Close()
-		if err != nil {
-			log.Error("fatal", "err", err)
-		}
-	}(database)
+	defer database.Close()
 	if err := db.Migrate(ctx, database); err != nil {
 		return err
 	}
@@ -57,6 +52,7 @@ func run(log *slog.Logger) error {
 		Addr: cfg.Addr,
 		Handler: server.New(server.Deps{
 			DB:            database,
+			Store:         store.NewSQL(database),
 			MLURL:         cfg.MLURL,
 			AllowedOrigin: cfg.AllowedOrigin,
 			Logger:        log,

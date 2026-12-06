@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 )
 
 // MarshalJSONCol encodes v for storage in a JSON TEXT column. Nil slices and
@@ -12,8 +13,11 @@ func MarshalJSONCol[T any](v T) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("db: marshal json column: %w", err)
 	}
-	switch string(b) {
-	case "null":
+	if string(b) == "null" {
+		switch reflect.TypeFor[T]().Kind() {
+		case reflect.Slice, reflect.Array:
+			return "[]", nil
+		}
 		return "{}", nil
 	}
 	return string(b), nil

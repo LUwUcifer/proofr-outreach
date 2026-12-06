@@ -44,10 +44,7 @@ func Open(ctx context.Context, driver, path string) (*sql.DB, error) {
 	// keeps ":memory:" databases coherent.
 	d.SetMaxOpenConns(1)
 	if err := d.PingContext(ctx); err != nil {
-		err := d.Close()
-		if err != nil {
-			return nil, err
-		}
+		_ = d.Close()
 		return nil, fmt.Errorf("db: ping: %w", err)
 	}
 	return d, nil
@@ -125,18 +122,12 @@ func migrate(ctx context.Context, d *sql.DB, fsys fs.FS, dir string) error {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, m.sql); err != nil {
-			err := tx.Rollback()
-			if err != nil {
-				return err
-			}
+			_ = tx.Rollback()
 			return fmt.Errorf("db: apply %s: %w", m.name, err)
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO schema_migrations(version, name) VALUES (?, ?)`, m.version, m.name); err != nil {
-			err := tx.Rollback()
-			if err != nil {
-				return err
-			}
+			_ = tx.Rollback()
 			return fmt.Errorf("db: record %s: %w", m.name, err)
 		}
 		if err := tx.Commit(); err != nil {

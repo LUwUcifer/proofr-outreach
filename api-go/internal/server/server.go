@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"slices"
 	"time"
+
+	"github.com/luwucifer/proofr-outreach/api-go/internal/store"
 )
 
 // Pinger is satisfied by *sql.DB.
@@ -17,6 +18,7 @@ type Pinger interface {
 
 type Deps struct {
 	DB            Pinger
+	Store         store.Store
 	MLURL         string
 	AllowedOrigin string
 	HTTPClient    *http.Client
@@ -33,6 +35,7 @@ func New(d Deps) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", d.health)
+	d.routes(mux)
 	return chain(mux, d.recoverer, d.cors, d.logRequests)
 }
 
@@ -75,7 +78,7 @@ func (d Deps) mlHealthy(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	res.Body.Close()
+	defer res.Body.Close()
 	return res.StatusCode == http.StatusOK
 }
 
@@ -99,8 +102,8 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 type middleware func(http.Handler) http.Handler
 
 func chain(h http.Handler, mws ...middleware) http.Handler {
-	for _, mw := range slices.Backward(mws) {
-		h = mw(h)
+	for i := len(mws) - 1; i >= 0; i-- {
+		h = mws[i](h)
 	}
 	return h
 }
@@ -111,7 +114,7 @@ func (d Deps) cors(next http.Handler) http.Handler {
 			h := w.Header()
 			h.Set("Access-Control-Allow-Origin", d.AllowedOrigin)
 			h.Set("Vary", "Origin")
-			h.Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,OPTIONS")
+			h.Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
 			h.Set("Access-Control-Allow-Headers", "Content-Type")
 		}
 		if r.Method == http.MethodOptions {

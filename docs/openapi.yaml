@@ -48,6 +48,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
+        "501": { description: Multipart CV upload until the ML service is wired in; send JSON facts instead, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { $ref: "#/components/responses/Error" }
 
   /profiles/{profileId}:
@@ -191,7 +192,12 @@ paths:
     get:
       summary: Tracker board data
       operationId: listOutreach
+      description: Scoped to one profile, so one visitor never sees another's notes.
       parameters:
+        - name: profile_id
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/PublicId" }
         - name: status
           in: query
           schema: { $ref: "#/components/schemas/OutreachStatus" }
@@ -307,7 +313,7 @@ components:
       properties:
         code:
           type: string
-          enum: [bad_request, not_found, conflict, unsupported_media, too_large, unprocessable, upstream_error, internal]
+          enum: [bad_request, not_found, conflict, unsupported_media, too_large, unprocessable, upstream_error, not_implemented, internal]
         message: { type: string }
         details: {}
 
