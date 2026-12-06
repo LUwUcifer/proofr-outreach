@@ -1,0 +1,11 @@
+url,kind,robots_allowed,note
+https://northlight.example/about,company_site,1,Founded 2022; team page lists both founders
+https://kettle.example/team,company_site,1,Founders and roles sourced here
+https://saffronrobotics.example/about,company_site,1,Single founder listed
+https://threadline.example,company_site,1,About page lists both founders
+https://quillon.example/about,company_site,1,Single founder listed
+https://bananasplit.example,company_site,1,Single founder listed
+https://meridianlabs.example/about,company_site,1,Single founder listed
+https://palladium.example/team,company_site,1,Leadership page lists both
+https://stellarpay.example/about,company_site,1,Single founder listed
+https://kayaworks.example/about,company_site,1,Two co-founders listed

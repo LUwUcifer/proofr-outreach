@@ -14,9 +14,13 @@ services:
       TEST_RECIPIENT: "${TEST_RECIPIENT:-demo@example.com}"
       ALLOW_REAL_SEND: "false"
     ports:
-      - "8080:8080"
+      # Phase 7: replace with a reverse proxy (HTTPS) or publish on the VM's
+      # public interface — keep 127.0.0.1 in dev so the API is not exposed to
+      # the LAN by accident.
+      - "127.0.0.1:8080:8080"
     volumes:
-      - dbdata:/app/data
+      - dbdata:/app/data                          # SQLite file lives here
+      - ./data/seed:/app/data/seed:ro             # seed CSVs, read-only
     depends_on:
       ml:
         condition: service_healthy
@@ -33,12 +37,12 @@ services:
     build:
       context: ./ml-py
     environment:
-      ML_ADDR: "0.0.0.0"
-      ML_PORT: "8000"
       ENABLE_OLLAMA: "${ENABLE_OLLAMA:-false}"
       OLLAMA_URL: "${OLLAMA_URL:-http://host.docker.internal:11434}"
     ports:
-      - "8000:8000"
+      # Dev-only: exposes ML on the host for debugging. Drop this mapping in
+      # production (Phase 7) — the api reaches ml over the Compose network.
+      - "127.0.0.1:8000:8000"
     healthcheck:
       test:
         - "CMD"
@@ -53,8 +57,10 @@ services:
   mailpit:
     image: axllent/mailpit:v1.21
     ports:
-      - "1025:1025"   # SMTP
-      - "8025:8025"   # Web UI
+      # Phase 7: put basic auth on the UI (MP_UI_AUTH=user:pass) and keep the
+      # bind local to the VM; Mailpit is a dev tool, not a public service.
+      - "127.0.0.1:1025:1025"   # SMTP
+      - "127.0.0.1:8025:8025"   # UI
     environment:
       MP_SMTP_AUTH_ACCEPT_ANY: "1"
       MP_SMTP_AUTH_ALLOW_INSECURE: "1"

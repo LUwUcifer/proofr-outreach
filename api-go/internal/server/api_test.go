@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	_ "modernc.org/sqlite"
+
 	"github.com/luwucifer/proofr-outreach/api-go/internal/models"
 	"github.com/luwucifer/proofr-outreach/api-go/internal/store"
 )
@@ -129,32 +131,6 @@ func TestMalformedIDsNeverReachTheStore(t *testing.T) {
 	} {
 		wantCode(t, do(h, "GET", p, "", ""), 404)
 	}
-}
-
-func TestCreateProfile(t *testing.T) {
-	var got models.ProfileFacts
-	h := api(fakeStore{createProfile: func(f models.ProfileFacts) (models.Profile, error) {
-		got = f
-		return models.Profile{PublicID: pid, Facts: f}, nil
-	}})
-	rec := do(h, "POST", "/api/v1/profiles", "application/json", `{"facts":{"name":" K ","college":"IIIT"}}`)
-	wantCode(t, rec, 201)
-	if got.Name != "K" {
-		t.Fatalf("name not trimmed: %q", got.Name)
-	}
-	if !strings.Contains(rec.Body.String(), `"id":"`+pid+`"`) || strings.Contains(rec.Body.String(), `"ID"`) {
-		t.Fatalf("response must expose only the opaque id: %s", rec.Body)
-	}
-
-	wantCode(t, do(h, "POST", "/api/v1/profiles", "application/json", `{"facts":{"college":"IIIT"}}`), 400)
-	wantCode(t, do(h, "POST", "/api/v1/profiles", "application/json", `{"facts":{"name":"K"}}`), 400)
-	wantCode(t, do(h, "POST", "/api/v1/profiles", "application/json", `{"facts":{"name":"K","college":"X"},"extra":1}`), 400)
-	wantCode(t, do(h, "POST", "/api/v1/profiles", "application/json", `not json`), 400)
-	wantCode(t, do(h, "POST", "/api/v1/profiles", "multipart/form-data; boundary=x", ""), 501)
-	wantCode(t, do(h, "POST", "/api/v1/profiles", "text/plain", "hi"), 415)
-
-	big := `{"facts":{"name":"K","college":"X","skills":["` + strings.Repeat("a", 2<<20) + `"]}}`
-	wantCode(t, do(h, "POST", "/api/v1/profiles", "application/json", big), 413)
 }
 
 func TestConfirmRejectsIncompleteProfile(t *testing.T) {

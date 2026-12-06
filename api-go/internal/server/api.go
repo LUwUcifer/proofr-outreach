@@ -1,8 +1,13 @@
 package server
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -211,6 +216,13 @@ type factsBody struct {
 	Facts models.ProfileFacts `json:"facts"`
 }
 
+// createProfileResponse embeds Profile so JSON stays flat, and adds the
+// parse warnings when the profile was created from an uploaded CV.
+type createProfileResponse struct {
+	models.Profile
+	ParseWarnings []string `json:"parse_warnings,omitempty"`
+}
+
 func (d Deps) createProfile(w http.ResponseWriter, r *http.Request) {
 	ct := r.Header.Get("Content-Type")
 	switch {
@@ -228,13 +240,99 @@ func (d Deps) createProfile(w http.ResponseWriter, r *http.Request) {
 			d.fail(w, err)
 			return
 		}
-		writeJSON(w, http.StatusCreated, p)
+		writeJSON(w, http.StatusCreated, createProfileResponse{Profile: p})
+
 	case strings.HasPrefix(ct, "multipart/form-data"):
-		// CV parsing needs the Python service, which is not wired up yet.
-		writeError(w, http.StatusNotImplemented, "not_implemented", "CV upload is not available yet; send facts as JSON")
+		if err := r.ParseMultipartForm(5 << 20); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "invalid multipart form")
+			return
+		}
+		file, hdr, err := r.FormFile("file")
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "missing 'file' field")
+			return
+		}
+		defer file.Close()
+		data, err := io.ReadAll(io.LimitReader(file, 5<<20))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "could not read file")
+			return
+		}
+		if len(data) == 0 {
+			writeError(w, http.StatusBadRequest, "bad_request", "empty file")
+			return
+		}
+
+		parsed, err := d.parseCV(r.Context(), hdr.Filename, data)
+		if err != nil {
+			d.Logger.Error("ml parse", "filename", hdr.Filename, "err", err)
+			writeError(w, http.StatusBadGateway, "upstream_error", "CV parsing failed")
+			return
+		}
+		if msg := validateFacts(&parsed.Facts); msg != "" {
+			writeError(w, http.StatusUnprocessableEntity, "unprocessable",
+				"parsed CV is missing required facts: "+msg)
+			return
+		}
+		p, err := d.Store.CreateProfile(r.Context(), parsed.Facts)
+		if err != nil {
+			d.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, createProfileResponse{
+			Profile:       p,
+			ParseWarnings: parsed.Warnings,
+		})
+
 	default:
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media", "use application/json or multipart/form-data")
 	}
+}
+
+// mlParseResponse mirrors ml-py's ParseResponse.
+type mlParseResponse struct {
+	Facts        models.ProfileFacts `json:"facts"`
+	Warnings     []string            `json:"warnings"`
+	RawTextChars int                 `json:"raw_text_chars"`
+}
+
+// parseCV posts the upload to the ML service and returns its structured facts.
+// Errors are wrapped so the caller can log the upstream status and body.
+func (d Deps) parseCV(ctx context.Context, filename string, data []byte) (*mlParseResponse, error) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		return nil, fmt.Errorf("build multipart: %w", err)
+	}
+	if _, err := fw.Write(data); err != nil {
+		return nil, fmt.Errorf("write file part: %w", err)
+	}
+	if err := mw.Close(); err != nil {
+		return nil, fmt.Errorf("close multipart: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.MLURL+"/parse", &buf)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+
+	res, err := d.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("ml /parse: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		return nil, fmt.Errorf("ml /parse %d: %s", res.StatusCode, body)
+	}
+
+	var out mlParseResponse
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode /parse: %w", err)
+	}
+	return &out, nil
 }
 
 func (d Deps) getProfile(w http.ResponseWriter, r *http.Request) {

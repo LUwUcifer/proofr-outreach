@@ -1,0 +1,22 @@
+BOB SMITH
+bob@example.com | Pune
+
+EXPERIENCE:
+Software Engineer — Acme Corp — 2021-Present
+Backend Engineer at Zenon Labs — 2019-2021
+Worked on payment infrastructure and billing systems
+
+EDUCATION:
+BITS Pilani, B.E. Computer Science, 2019
+
+SKILLS: JavaScript, TypeScript, Node, Postgres, Docker, React
+
+PROJECTS:
+- Real-time chat with WebSockets
+- CLI for log analysis in Rust
+
+INTERESTS:
+open source, running
+
+ACHIEVEMENTS:
+Hackathon winner 2018

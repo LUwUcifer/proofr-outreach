@@ -1,0 +1,22 @@
+Aditi Rao
+aditi@example.com | Bengaluru
+
+Education
+IIT Bombay, B.Tech Computer Science, 2020
+
+Experience
+Software Engineer at Stripe — 2020-2022
+Backend Engineer at Google — 2018-2020
+
+Projects
+- Distributed rate limiter in Go
+- Log aggregation pipeline in Python
+
+Skills
+Go, Python, Postgres, Kafka, Docker, Kubernetes
+
+Interests
+distributed systems, compilers
+
+Achievements
+Dean's list 2019

@@ -28,7 +28,7 @@ type Deps struct {
 // New returns the root handler with middleware applied.
 func New(d Deps) http.Handler {
 	if d.HTTPClient == nil {
-		d.HTTPClient = &http.Client{Timeout: 2 * time.Second}
+		d.HTTPClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	if d.Logger == nil {
 		d.Logger = slog.Default()
