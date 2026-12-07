@@ -43,6 +43,28 @@ COLLEGE_KEYWORDS = [
     "vit", "srm", "manipal", "jadavpur", "iim", "iisc", "du", "dtu", "nsut",
 ]
 
+# Achievement signals inside project descriptions. A bullet is treated as an
+# achievement if it contains an outcome word or a metric unit. Descriptions
+# stay as "what it does"; achievements as "what happened".
+_ACHIEVEMENT_WORDS = [
+    "won", "winner", "award", "awarded", "achieved", "achievement",
+    "scaled", "grew", "growth", "reached", "served", "shipped to",
+    "reduced", "improved", "increased", "launched", "published",
+    "top", "ranked", "selected", "finalist", "runner-up",
+]
+
+_METRIC_RE = re.compile(
+    r"\b\d[\d,.]*\s*(?:k|K|M|B|%|x|users?|downloads?|stars?|subscribers?"
+    r"|customers?|teams?|requests?|qps|rps|ms|MB|GB)\b"
+)
+
+
+def _is_achievement(text: str) -> bool:
+    low = text.lower()
+    if any(w in low for w in _ACHIEVEMENT_WORDS):
+        return True
+    return bool(_METRIC_RE.search(text))
+
 HEADERS = {
     "education": ["education", "academic", "academics", "qualification", "qualifications",
                   "academic background", "education and qualifications"],
@@ -301,7 +323,12 @@ def _parse_job(line: str) -> tuple[str, str] | None:
 
 
 def _projects(lines: list[str]) -> list[dict]:
-    """A non-bullet line starts a project; bullets under it are its description."""
+    """A non-bullet line starts a project; bullets under it are its contents.
+
+    Outcome bullets ("won X", "scaled to N users") go into `achievements`;
+    the rest stay in `description`. The drafter prefers the top achievement
+    as a credibility line and falls back to description, then tech.
+    """
     if not lines:
         return []
     grouped = any(not _BULLET.match(ln) for ln in lines)
@@ -313,19 +340,21 @@ def _projects(lines: list[str]) -> list[dict]:
         if grouped and _BULLET.match(ln) and blocks:
             blocks[-1][1].append(text)
         elif grouped and _BULLET.match(ln):
-            continue  # bullet before any project title
+            continue
         else:
             blocks.append((text.rstrip(":"), []))
     out = []
     for name, desc in blocks:
         block_lines = [name, *desc]
+        achievements = [d for d in desc if _is_achievement(d)][:5]
+        description = " ".join(d for d in desc if d not in achievements)[:500]
         out.append({
             "name": name[:120],
-            "description": " ".join(desc)[:500],
+            "description": description,
             "tech": _find_skills(block_lines, []),
+            "achievements": achievements,
         })
     return out
-
 
 def _interests(lines: list[str]) -> list[str]:
     out: list[str] = []

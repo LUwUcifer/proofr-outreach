@@ -34,7 +34,7 @@ func Load() (Config, error) {
 		AllowedOrigin: get("ALLOWED_ORIGIN", "http://localhost:3000"),
 		SMTPHost:      get("SMTP_HOST", "localhost"),
 		SMTPPort:      get("SMTP_PORT", "1025"),
-		TestRecipient: get("TEST_RECIPIENT", ""), // ← this line was missing
+		TestRecipient: get("TEST_RECIPIENT", ""),
 		ShutdownGrace: 10 * time.Second,
 
 		FromAddress:  get("FROM_ADDRESS", "demo@proofr.local"),

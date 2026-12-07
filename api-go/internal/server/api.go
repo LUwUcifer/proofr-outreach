@@ -713,7 +713,9 @@ func profileText(p models.ProfileFacts) string {
 		strings.Join(p.Positions, ", "),
 	}
 	for _, pr := range p.Projects {
-		parts = append(parts, pr.Name+" "+pr.Description)
+		parts = append(parts, pr.Name, pr.Description)
+		parts = append(parts, pr.Tech...)
+		parts = append(parts, pr.Achievements...)
 	}
 	return strings.Join(parts, " ")
 }
@@ -742,17 +744,19 @@ func buildWhitelist(profile models.ProfileFacts, founder models.Founder, startup
 	w = append(w, profile.Companies...)
 	w = append(w, profile.Interests...)
 	w = append(w, profile.Positions...)
+	// Project facts are now part of the template.
+	for _, pr := range profile.Projects {
+		w = append(w, pr.Name, pr.Description)
+		w = append(w, pr.Tech...)
+		w = append(w, pr.Achievements...)
+	}
 	w = append(w, founder.Name, founder.College, founder.City)
 	w = append(w, founder.PastCompanies...)
 	w = append(w, founder.Interests...)
 	w = append(w, startup.Name, startup.City, startup.Sector, startup.OneLiner)
 	w = append(w, startup.TechStack...)
-
 	// Add individual name tokens so greetings like "Hi Rohan" validate:
-	// the template writes firstWord(founder.Name), not the full name, so
-	// "Rohan" alone must be in the whitelist or the greeting trips the
-	// validator on every clean draft. Skip 1-2 char tokens to avoid
-	// "AI" or "R." becoming whitelisted phrases.
+	// the template writes firstWord(founder.Name), not the full name.
 	for _, name := range []string{profile.Name, founder.Name} {
 		for _, part := range strings.Fields(name) {
 			if len(part) >= 3 {
@@ -762,6 +766,7 @@ func buildWhitelist(profile models.ProfileFacts, founder models.Founder, startup
 	}
 	return w
 }
+
 func (d Deps) createDraft(w http.ResponseWriter, r *http.Request) {
 	matchID, ok := pathID(w, r, "matchId")
 	if !ok {

@@ -122,9 +122,10 @@ type ProfileFacts struct {
 }
 
 type Project struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Tech        []string `json:"tech,omitempty"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	Tech         []string `json:"tech,omitempty"`
+	Achievements []string `json:"achievements,omitempty"`
 }
 
 type Profile struct {

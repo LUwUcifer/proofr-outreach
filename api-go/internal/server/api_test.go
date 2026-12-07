@@ -81,20 +81,21 @@ func wantCode(t *testing.T, rec *httptest.ResponseRecorder, code int) {
 }
 
 func TestGeneratedTemplateIsClean(t *testing.T) {
-	// The template generator and the validator must stay in sync: any new
-	// sentence the generator emits must not trip the validator on ordinary
-	// prose. This test builds the actual template from realistic inputs and
-	// requires a clean validator report.
 	profile := models.ProfileFacts{
 		Name: "Aditi Rao", College: "IIT Bombay", City: "Bengaluru",
-		Companies: []string{"Stripe"}, Skills: []string{"Go", "Python"},
+		Companies: []string{"Stripe"},
+		Skills:    []string{"Go", "Python"},
 		Interests: []string{"distributed systems"},
+		Projects: []models.Project{
+			{Name: "Rate limiter", Description: "Token bucket in Go",
+				Achievements: []string{"Won Smart India Hackathon 2019"}},
+		},
 	}
 	founder := models.Founder{
 		Name: "Rohan Mehta", College: "IIT Bombay", City: "Bengaluru",
 		PastCompanies: []string{"Stripe"}, Interests: []string{"Go"},
 	}
-	startup := models.Startup{Name: "Northlight AI"}
+	startup := models.Startup{Name: "Northlight AI", OneLiner: "AI code review for large monorepos"}
 	hooks := []models.Hook{
 		{Kind: "college", FounderFact: "IIT Bombay", Label: "Both studied at IIT Bombay"},
 		{Kind: "employer", FounderFact: "Stripe", Label: "Both worked at Stripe"},
@@ -109,7 +110,6 @@ func TestGeneratedTemplateIsClean(t *testing.T) {
 		t.Fatalf("generated template has unverified claims: %+v\n\nbody:\n%s", report.Issues, d.Body)
 	}
 }
-
 func TestDraftLifecycle(t *testing.T) {
 	mlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/draft" {

@@ -348,11 +348,21 @@ components:
 
     Project:
       type: object
-      required: [name]
+      required: [ name ]
       properties:
         name: { type: string }
-        description: { type: string }
+        description:
+          type: string
+          description: What the project does. Excludes bullets that read as outcomes.
         tech: { type: array, items: { type: string } }
+        achievements:
+          type: array
+          items: { type: string }
+          description: >
+            Outcome bullets from the project's description, e.g. "Won Smart
+            India Hackathon 2019" or "Served 100k requests/sec at peak". The
+            drafter cites the first one as a credibility line; if empty it
+            falls back to `description`, then `tech`.
 
     ProfileFacts:
       type: object

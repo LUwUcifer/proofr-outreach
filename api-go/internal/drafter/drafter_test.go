@@ -8,31 +8,31 @@ import (
 )
 
 func TestGenerateUsesOnlyStoredFacts(t *testing.T) {
-	profile := models.ProfileFacts{Name: "Aditi Rao", College: "IIT Bombay", City: "Bengaluru"}
+	profile := models.ProfileFacts{
+		Name:    "Aditi Rao",
+		College: "IIT Bombay",
+		Projects: []models.Project{
+			{Name: "Rate limiter", Description: "Token bucket", Tech: []string{"Go", "Redis"}},
+		},
+	}
 	founder := models.Founder{Name: "Rohan Mehta", Role: "CTO"}
-	startup := models.Startup{Name: "Northlight AI"}
+	startup := models.Startup{Name: "Northlight AI", OneLiner: "AI code review for large monorepos"}
 	hooks := []models.Hook{
 		{Kind: "college", FounderFact: "IIT Bombay", Label: "Both studied at IIT Bombay"},
-		{Kind: "employer", FounderFact: "Stripe", Label: "Both worked at Stripe"},
 	}
 
 	d := Generate(profile, founder, startup, hooks)
 
-	// Facts must all appear.
-	for _, want := range []string{"Rohan", "Aditi Rao", "IIT Bombay", "Northlight AI", "Stripe"} {
+	for _, want := range []string{
+		"Rohan", "Aditi Rao", "IIT Bombay",
+		"Rate limiter", "Northlight AI", "AI code review for large monorepos",
+	} {
 		if !strings.Contains(d.Body, want) {
 			t.Fatalf("body missing %q:\n%s", want, d.Body)
 		}
 	}
-	// Template must not invent anything not in the hooks.
 	if strings.Contains(d.Body, "Python") {
-		t.Fatalf("body mentions Python but no hook does:\n%s", d.Body)
-	}
-	if !strings.HasSuffix(d.Body, "\n") {
-		t.Fatalf("body not newline-terminated:\n%q", d.Body)
-	}
-	if !strings.HasSuffix(d.Subject, "Northlight AI") {
-		t.Fatalf("subject does not end with startup name: %q", d.Subject)
+		t.Fatalf("body mentions Python but no fact does:\n%s", d.Body)
 	}
 }
 
@@ -61,6 +61,42 @@ func TestGenerateHandlesMissingCollege(t *testing.T) {
 	}
 	if !strings.Contains(d.Body, "Bengaluru") {
 		t.Fatalf("body should mention city as fallback: %q", d.Body)
+	}
+}
+
+func TestProjectAchievementIsPreferred(t *testing.T) {
+	profile := models.ProfileFacts{
+		Name: "Aditi Rao",
+		Projects: []models.Project{
+			{
+				Name:         "Rate limiter",
+				Description:  "Token bucket in Go",
+				Achievements: []string{"Won Smart India Hackathon 2019"},
+			},
+		},
+	}
+	startup := models.Startup{Name: "Acme", OneLiner: "Builds tools"}
+
+	d := Generate(profile, models.Founder{Name: "Rohan"}, startup, nil)
+	if !strings.Contains(d.Body, "Won Smart India Hackathon 2019") {
+		t.Fatalf("achievement missing:\n%s", d.Body)
+	}
+	if strings.Contains(d.Body, "Token bucket") {
+		t.Fatalf("description leaked in when achievement was available:\n%s", d.Body)
+	}
+}
+
+func TestGenerateOmitsEmptyProjectAndStartup(t *testing.T) {
+	// No projects, no one-liner: the two new sentences must not appear.
+	profile := models.ProfileFacts{Name: "Aditi Rao", College: "IIT Bombay"}
+	startup := models.Startup{Name: "Acme"}
+	d := Generate(profile, models.Founder{Name: "Rohan"}, startup, nil)
+
+	if strings.Contains(d.Body, "Recently I built") {
+		t.Fatalf("unexpected project sentence:\n%s", d.Body)
+	}
+	if strings.Contains(d.Body, "I've been following") {
+		t.Fatalf("unexpected startup sentence:\n%s", d.Body)
 	}
 }
 

@@ -117,6 +117,22 @@ def test_skill_aliases_are_canonical():
 
 def test_inline_skills_line_is_not_a_project():
     facts, _ = extract_facts(CV_TEXT)
+
+def test_project_achievements_are_separated():
+    text = """Maya Iyer
+    Projects
+    Distributed rate limiter
+    - Token bucket in Go, Redis backed
+    - Served 100k requests/sec at peak
+    - Won Smart India Hackathon 2019
+    """
+    facts, _ = extract_facts(text)
+    assert len(facts["projects"]) == 1
+    p = facts["projects"][0]
+    assert "Token bucket" in p["description"]
+    assert "Won Smart India Hackathon 2019" in p["achievements"]
+    assert "Served 100k requests/sec at peak" in p["achievements"]
+    assert "Won Smart India Hackathon" not in p["description"]
     assert not any(p["name"].startswith("Skills") for p in facts["projects"])
     assert {"Go", "Python", "Postgres", "Kafka"} <= set(facts["skills"])
 
@@ -189,3 +205,19 @@ def test_missing_college_warns():
     facts, warnings = extract_facts("Alice\nNothing else here")
     assert facts["college"] == ""
     assert any("college" in w for w in warnings)
+
+def test_project_achievements_are_separated():
+    text = """Maya Iyer
+Projects
+Distributed rate limiter
+- Token bucket in Go, Redis backed
+- Served 100k requests/sec at peak
+- Won Smart India Hackathon 2019
+"""
+    facts, _ = extract_facts(text)
+    assert len(facts["projects"]) == 1
+    p = facts["projects"][0]
+    assert "Token bucket" in p["description"]
+    assert "Won Smart India Hackathon 2019" in p["achievements"]
+    assert "Served 100k requests/sec at peak" in p["achievements"]
+    assert "Won Smart India Hackathon" not in p["description"]

@@ -73,6 +73,7 @@ came coming reaching reached
 getting got going went
 spent spending worked working
 built building made making
+recently following working
 quick chat call intro
 just also even really
 great nice good cool
