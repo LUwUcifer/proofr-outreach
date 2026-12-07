@@ -154,17 +154,18 @@ type Match struct {
 }
 
 type Draft struct {
-	ID              int64           `json:"-"`
-	PublicID        string          `json:"id"`
-	MatchID         int64           `json:"-"`
-	Subject         string          `json:"subject"`
-	Body            string          `json:"body"`
-	EditedBody      string          `json:"edited_body"`
-	FallbackReason  *string         `json:"fallback_reason,omitempty"`
-	Generator       string          `json:"generator"`
-	ValidatorReport ValidatorReport `json:"validator_report"`
-	CreatedAt       time.Time       `json:"created_at"`
-	UpdatedAt       time.Time       `json:"updated_at"`
+	ID                   int64           `json:"-"`
+	PublicID             string          `json:"id"`
+	MatchID              int64           `json:"-"`
+	Subject              string          `json:"subject"`
+	Body                 string          `json:"body"`
+	EditedBody           string          `json:"edited_body"`
+	FallbackReason       *string         `json:"fallback_reason,omitempty"`
+	Generator            string          `json:"generator"`
+	ValidatorReport      ValidatorReport `json:"validator_report"`
+	FeaturedProjectIndex int             `json:"featured_project_index"`
+	CreatedAt            time.Time       `json:"created_at"`
+	UpdatedAt            time.Time       `json:"updated_at"`
 }
 
 type Outreach struct {

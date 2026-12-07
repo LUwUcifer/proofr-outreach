@@ -9,7 +9,6 @@ export function Header() {
     const [profileId, setProfileId] = useState<string | null>(null);
 
     useEffect(() => {
-        // Prefer a profile id from the URL; fall back to the last one used.
         const match = pathname.match(/^\/(?:profiles|outreach)\/([0-9a-f]{32})/);
         if (match) {
             localStorage.setItem('proofr:lastProfile', match[1]);
@@ -19,39 +18,56 @@ export function Header() {
         }
     }, [pathname]);
 
+    const isActive = (href: string) =>
+        href === '/' ? pathname === '/' : pathname.startsWith(href.split('/').slice(0, 3).join('/'));
+
     return (
-        <header className="sticky top-0 z-30 bg-trello-blue text-white shadow-card">
-            <div className="mx-auto flex max-w-7xl items-center gap-6 px-4 py-2.5">
-                <Link href="/" className="flex items-center gap-2 text-lg font-bold tracking-tight hover:opacity-90">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-                        <rect x="3" y="4" width="18" height="16" rx="2" opacity=".35" />
-                        <rect x="5" y="6" width="6" height="12" rx="1" />
-                        <rect x="13" y="6" width="6" height="7" rx="1" />
-                    </svg>
+        <header className="sticky top-0 z-30 border-b border-white/10 surface-dark text-white">
+            <div className="mx-auto flex h-14 max-w-7xl items-center gap-6 px-4">
+                <Link href="/" className="group flex items-center gap-2 text-[15px] font-semibold tracking-tight transition-opacity hover:opacity-80">
+          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-brand-600 shadow-brand-glow transition-transform duration-200 group-hover:scale-105">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+              <rect x="3" y="4" width="18" height="16" rx="2" opacity=".35" />
+              <rect x="5" y="6" width="6" height="12" rx="1" />
+              <rect x="13" y="6" width="6" height="7" rx="1" />
+            </svg>
+          </span>
                     Proofr
                 </Link>
-                <nav className="flex items-center gap-1 text-sm">
-                    <Link href="/" className="rounded px-2.5 py-1.5 font-medium hover:bg-white/10">
-                        New
-                    </Link>
+
+                <nav className="flex items-center gap-0.5 text-[13px]">
+                    <NavLink href="/" active={isActive('/')}>New</NavLink>
                     {profileId && (
                         <>
-                            <Link
-                                href={`/profiles/${profileId}/matches`}
-                                className="rounded px-2.5 py-1.5 font-medium hover:bg-white/10"
-                            >
+                            <NavLink href={`/profiles/${profileId}/matches`} active={pathname.includes('/matches')}>
                                 Matches
-                            </Link>
-                            <Link
-                                href={`/outreach/${profileId}`}
-                                className="rounded px-2.5 py-1.5 font-medium hover:bg-white/10"
-                            >
+                            </NavLink>
+                            <NavLink href={`/outreach/${profileId}`} active={pathname.startsWith('/outreach')}>
                                 Board
-                            </Link>
+                            </NavLink>
                         </>
                     )}
                 </nav>
             </div>
         </header>
+    );
+}
+
+function NavLink({
+                     href, active, children,
+                 }: {
+    href: string;
+    active?: boolean;
+    children: React.ReactNode;
+}) {
+    return (
+        <Link
+            href={href}
+            className={`rounded-md px-2.5 py-1.5 font-medium transition-colors duration-150 ${
+                active ? 'bg-white/10 text-white' : 'text-white/70 hover:bg-white/5 hover:text-white'
+            }`}
+        >
+            {children}
+        </Link>
     );
 }

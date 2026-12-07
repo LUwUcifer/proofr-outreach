@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, ApiError } from '@/lib/api';
-import { Button, Alert, Spinner } from '@/components/ui';
+import { Button, Alert, Spinner, Card, Field, Input, Badge, Skeleton } from '@/components/ui';
 import type { Profile, ProfileFacts } from '@/lib/types';
 
 export default function ProfilePage({ params }: { params: { id: string } }) {
@@ -47,42 +47,66 @@ export default function ProfilePage({ params }: { params: { id: string } }) {
         }
     }
 
-    if (loading) return <div className="mx-auto max-w-3xl px-4 py-16"><Spinner label="Loading profile…" /></div>;
+    if (loading) {
+        return (
+            <div className="min-h-[calc(100vh-56px)] bg-ink-50">
+                <div className="mx-auto max-w-3xl px-4 py-10">
+                    <Skeleton className="h-8 w-48 mb-3" />
+                    <Skeleton className="h-4 w-96 mb-8" />
+                    <Card className="p-6 space-y-4">
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}
+                        </div>
+                    </Card>
+                </div>
+            </div>
+        );
+    }
     if (!profile || !facts) return <div className="mx-auto max-w-3xl px-4 py-16"><Alert>{error || 'Profile not found'}</Alert></div>;
 
     return (
-        <div className="min-h-[calc(100vh-56px)] bg-trello-bg">
-            <div className="mx-auto max-w-3xl px-4 py-8">
-                <div className="mb-6 flex items-center justify-between">
+        <div className="min-h-[calc(100vh-56px)] bg-ink-50">
+            <div className="mx-auto max-w-3xl px-4 py-10">
+                <div className="animate-fade-in-up mb-8 flex flex-wrap items-start justify-between gap-4">
                     <div>
-                        <h1 className="text-2xl font-bold text-trello-navy">Your background</h1>
-                        <p className="mt-1 text-sm text-trello-gray">Fix anything the parser missed. Confirm to find matches.</p>
+                        <h1 className="text-2xl font-bold text-ink-900">Your background</h1>
+                        <p className="mt-1 text-sm text-ink-500">
+                            Fix anything the parser missed. Confirm to find matches.
+                        </p>
                     </div>
-                    {profile.confirmed_at && (
-                        <span className="rounded bg-trello-green/15 px-2 py-1 text-xs font-medium text-trello-green-hover">Confirmed</span>
-                    )}
+                    {profile.confirmed_at && <Badge tone="success">✓ Confirmed</Badge>}
                 </div>
 
                 {profile.parse_warnings && profile.parse_warnings.length > 0 && (
-                    <div className="mb-4">
+                    <div className="mb-5">
                         <Alert variant="info">
-                            <p className="font-medium">Some fields need your attention:</p>
-                            <ul className="ml-4 mt-1 list-disc text-xs">
+                            <p className="font-medium">Some fields need your attention</p>
+                            <ul className="mt-1 ml-4 list-disc space-y-0.5 text-xs opacity-90">
                                 {profile.parse_warnings.map((w, i) => <li key={i}>{w}</li>)}
                             </ul>
                         </Alert>
                     </div>
                 )}
-                {error && <div className="mb-4"><Alert>{error}</Alert></div>}
-                {success && <div className="mb-4"><Alert variant="success">{success}</Alert></div>}
+                {error && <div className="mb-5"><Alert>{error}</Alert></div>}
+                {success && <div className="mb-5"><Alert variant="success">{success}</Alert></div>}
 
-                <div className="space-y-4 rounded-xl bg-white p-6 shadow-card">
-                    <div className="grid gap-3 sm:grid-cols-2">
-                        <Field label="Name" value={facts.name} onChange={v => setFacts({ ...facts, name: v })} required />
-                        <Field label="College" value={facts.college} onChange={v => setFacts({ ...facts, college: v })} required />
-                        <Field label="Degree" value={facts.degree} onChange={v => setFacts({ ...facts, degree: v })} />
-                        <Field label="City" value={facts.city || ''} onChange={v => setFacts({ ...facts, city: v })} />
-                        <Field label="Graduation year" value={String(facts.grad_year || '')} onChange={v => setFacts({ ...facts, grad_year: parseInt(v) || 0 })} numeric />
+                <Card className="animate-fade-in-scale space-y-5 p-6">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <Field label="Name" required>
+                            <Input value={facts.name} onChange={v => setFacts({ ...facts, name: v })} required />
+                        </Field>
+                        <Field label="College" required>
+                            <Input value={facts.college} onChange={v => setFacts({ ...facts, college: v })} required />
+                        </Field>
+                        <Field label="Degree">
+                            <Input value={facts.degree} onChange={v => setFacts({ ...facts, degree: v })} />
+                        </Field>
+                        <Field label="City">
+                            <Input value={facts.city || ''} onChange={v => setFacts({ ...facts, city: v })} />
+                        </Field>
+                        <Field label="Graduation year">
+                            <Input type="number" value={String(facts.grad_year || '')} onChange={v => setFacts({ ...facts, grad_year: parseInt(v) || 0 })} />
+                        </Field>
                     </div>
 
                     <ListField label="Skills" values={facts.skills} onChange={v => setFacts({ ...facts, skills: v })} />
@@ -91,47 +115,27 @@ export default function ProfilePage({ params }: { params: { id: string } }) {
                     <ListField label="Interests" values={facts.interests} onChange={v => setFacts({ ...facts, interests: v })} />
                     <ListField label="Achievements" values={facts.achievements} onChange={v => setFacts({ ...facts, achievements: v })} />
 
-                    <div className="flex flex-wrap gap-2 border-t border-trello-bg pt-4">
+                    <div className="flex flex-wrap gap-2 border-t border-ink-100 pt-5">
                         <Button onClick={onSave} disabled={saving} variant="secondary">
-                            {saving ? <Spinner label="Saving…" /> : 'Save edits'}
+                            {saving ? 'Saving…' : 'Save edits'}
                         </Button>
                         <Button onClick={onConfirm} disabled={confirming || !facts.name || !facts.college}>
-                            {confirming ? <Spinner label="Confirming…" /> : 'Confirm & find matches'}
+                            {confirming ? 'Confirming…' : 'Confirm & find matches →'}
                         </Button>
                     </div>
-                </div>
+                </Card>
             </div>
         </div>
     );
 }
 
-function Field({ label, value, onChange, required, numeric }: {
-    label: string; value: string; onChange: (v: string) => void; required?: boolean; numeric?: boolean;
-}) {
-    return (
-        <label className="block">
-            <span className="mb-1 block text-xs font-medium text-trello-gray">{label}{required && ' *'}</span>
-            <input
-                type={numeric ? 'number' : 'text'}
-                value={value}
-                onChange={e => onChange(e.target.value)}
-                required={required}
-                className="block w-full rounded border border-trello-bg-hover-2 px-3 py-2 text-sm focus:border-trello-blue"
-            />
-        </label>
-    );
-}
-
 function ListField({ label, values, onChange }: { label: string; values: string[]; onChange: (v: string[]) => void }) {
     return (
-        <label className="block">
-            <span className="mb-1 block text-xs font-medium text-trello-gray">{label} (comma separated)</span>
-            <input
-                type="text"
+        <Field label={label} hint="comma separated">
+            <Input
                 value={values.join(', ')}
-                onChange={e => onChange(e.target.value.split(',').map(x => x.trim()).filter(Boolean))}
-                className="block w-full rounded border border-trello-bg-hover-2 px-3 py-2 text-sm focus:border-trello-blue"
+                onChange={v => onChange(v.split(',').map(x => x.trim()).filter(Boolean))}
             />
-        </label>
+        </Field>
     );
 }

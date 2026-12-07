@@ -322,31 +322,57 @@ def _parse_job(line: str) -> tuple[str, str] | None:
     return (role, company) if company else None
 
 
-def _projects(lines: list[str]) -> list[dict]:
-    """A non-bullet line starts a project; bullets under it are its contents.
+def _looks_like_project_title(text: str) -> bool:
+    if not text:
+        return False
+    # Wrapped descriptions often start with a lowercase letter or punctuation
+    if text[0].islower():
+        return False
+    # Semi-colons indicate a compound description, not a title
+    if ";" in text:
+        return False
+    # A line that's mostly a date is a description (e.g., "Sep 2026 – Present")
+    if _DATE_RE.search(text) and len(text) < 40:
+        return False
+    # Wrapped sentences often end with these
+    if text.endswith((",", ";", "-", "and", "or", "the", "a", "an")):
+        return False
+    # Real titles are rarely > 100 chars without a separator like | or –
+    if len(text) > 100 and "|" not in text and "–" not in text:
+        return False
+    return True
 
-    Outcome bullets ("won X", "scaled to N users") go into `achievements`;
-    the rest stay in `description`. The drafter prefers the top achievement
-    as a credibility line and falls back to description, then tech.
+
+def _projects(lines: list[str]) -> list[dict]:
+    """A title line starts a project; everything else appends to its description.
+
+    PDFs often lose bullet characters and wrap long lines, resulting in dates
+    and lowercase sentences starting new lines. `_looks_like_project_title`
+    filters those out so they become description text rather than fake projects.
     """
     if not lines:
         return []
-    grouped = any(not _BULLET.match(ln) for ln in lines)
+
     blocks: list[tuple[str, list[str]]] = []
+
     for ln in lines:
         text = _strip_bullet(ln)
         if not text:
             continue
-        if grouped and _BULLET.match(ln) and blocks:
+
+        is_bullet = bool(_BULLET.match(ln))
+
+        # If it's a bullet, or it doesn't look like a title, append to previous.
+        if (is_bullet or not _looks_like_project_title(text)) and blocks:
             blocks[-1][1].append(text)
-        elif grouped and _BULLET.match(ln):
-            continue
         else:
             blocks.append((text.rstrip(":"), []))
+
     out = []
     for name, desc in blocks:
         block_lines = [name, *desc]
         achievements = [d for d in desc if _is_achievement(d)][:5]
+        # Description is everything that isn't an achievement
         description = " ".join(d for d in desc if d not in achievements)[:500]
         out.append({
             "name": name[:120],

@@ -20,11 +20,13 @@ type Draft struct {
 }
 
 // Generate returns the subject and body for the given match context.
+// projectIndex selects the project to feature: -1 means "auto-pick".
 func Generate(
 	profile models.ProfileFacts,
 	founder models.Founder,
 	startup models.Startup,
 	hooks []models.Hook,
+	projectIndex int,
 ) Draft {
 	firstName := firstWord(founder.Name)
 	subject := fmt.Sprintf("Intro: %s re %s", profile.Name, startup.Name)
@@ -33,7 +35,6 @@ func Generate(
 
 	fmt.Fprintf(&b, "Hi %s,\n\n", firstName)
 
-	// Intro paragraph: name plus college OR city.
 	fmt.Fprintf(&b, "I'm %s", profile.Name)
 	if profile.College != "" {
 		fmt.Fprintf(&b, " — I studied at %s", profile.College)
@@ -42,20 +43,16 @@ func Generate(
 	}
 	b.WriteString(".\n\n")
 
-	// Credibility paragraph (optional).
-	if s := projectSentence(profile); s != "" {
+	if s := projectSentence(profile.Projects, projectIndex); s != "" {
 		b.WriteString(s)
 		b.WriteString("\n\n")
 	}
 
-	// Homework paragraph (optional).
 	if s := startupSentence(startup); s != "" {
 		b.WriteString(s)
 		b.WriteString("\n\n")
 	}
 
-	// Overlap paragraph (optional). Hooks read as a single paragraph of
-	// sentences; a trailing blank line separates them from the CTA.
 	wroteHook := false
 	for _, h := range hooks {
 		if s := hookSentence(h, startup); s != "" {
@@ -74,21 +71,25 @@ func Generate(
 	return Draft{Subject: subject, Body: b.String()}
 }
 
-// projectSentence picks the user's "best" project — the one with the most
-// achievements, then most tech, then longest description — and turns it
-// into a credibility line. Uses only what was parsed.
-func projectSentence(p models.ProfileFacts) string {
-	if len(p.Projects) == 0 {
+// projectSentence turns the chosen (or auto-picked) project into a
+// credibility line. Uses only what was parsed. An out-of-range choice
+// falls back to auto-pick rather than dropping the sentence.
+func projectSentence(projects []models.Project, choice int) string {
+	if len(projects) == 0 {
 		return ""
 	}
 	var best *models.Project
-	bestScore := -1
-	for i := range p.Projects {
-		pr := &p.Projects[i]
-		s := len(pr.Achievements)*3 + len(pr.Tech)*2 + len(pr.Description)/100
-		if s > bestScore {
-			bestScore = s
-			best = pr
+	if choice >= 0 && choice < len(projects) {
+		best = &projects[choice]
+	} else {
+		bestScore := -1
+		for i := range projects {
+			pr := &projects[i]
+			s := len(pr.Achievements)*3 + len(pr.Tech)*2 + len(pr.Description)/100
+			if s > bestScore {
+				bestScore = s
+				best = pr
+			}
 		}
 	}
 	if best == nil || strings.TrimSpace(best.Name) == "" {

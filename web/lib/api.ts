@@ -87,10 +87,16 @@ export const api = {
         return handle<Draft>(res);
     },
 
-    createDraft: async (matchId: string, force = false): Promise<Draft> => {
-        const res = await fetch(`${API_URL}/matches/${matchId}/draft${force ? '?force=true' : ''}`, {
-            method: 'POST',
-        });
+    createDraft: async (matchId: string, projectIndex?: number, force = false): Promise<Draft> => {
+        const init: RequestInit = { method: 'POST' };
+        if (projectIndex !== undefined) {
+            init.headers = { 'content-type': 'application/json' };
+            init.body = JSON.stringify({ project_index: projectIndex });
+        }
+        const res = await fetch(
+            `${API_URL}/matches/${matchId}/draft${force ? '?force=true' : ''}`,
+            init,
+        );
         return handle<Draft>(res);
     },
 

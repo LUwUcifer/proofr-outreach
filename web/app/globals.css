@@ -2,20 +2,68 @@
 @tailwind components;
 @tailwind utilities;
 
-html, body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    color: #172B4D;
-    background: #EBECF0;
-    -webkit-font-smoothing: antialiased;
+@layer base {
+    html {
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        font-feature-settings: 'cv11', 'ss01', 'ss03';
+    }
+    body {
+        @apply bg-ink-50 text-ink-900;
+    }
+    h1, h2, h3 {
+        @apply tracking-tight;
+    }
+    ::selection {
+        @apply bg-brand-200 text-ink-900;
+    }
 }
 
-/* Trello board gradient for the outreach view */
-.board-bg {
-    background: linear-gradient(135deg, #0079BF 0%, #026AA7 60%, #005C91 100%);
-    min-height: calc(100vh - 56px);
+@layer utilities {
+    /* Subtle dark hero/board section with a very slight gradient */
+    .surface-dark {
+        background: linear-gradient(180deg, #0B1220 0%, #0F172A 100%);
+    }
+
+    /* Frosted glass panel over the dark surface */
+    .glass {
+        background-color: rgba(255, 255, 255, 0.06);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+    }
+
+    /* Stagger children using --stagger (set on the parent list) and index */
+    .stagger > * {
+        animation: fadeInUp 400ms cubic-bezier(0.16, 1, 0.3, 1) both;
+        animation-delay: calc(var(--stagger-delay, 40ms) * var(--i, 0));
+    }
+
+    /* Skeleton shimmer */
+    .skeleton {
+        background: linear-gradient(
+                90deg,
+                rgb(226 232 240 / 0.6) 0%,
+                rgb(241 245 249 / 0.9) 50%,
+                rgb(226 232 240 / 0.6) 100%
+        );
+        background-size: 200% 100%;
+        @apply animate-shimmer rounded;
+    }
+
+    /* Motion-safe: respect prefers-reduced-motion */
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+            animation-duration: 0.01ms !important;
+            animation-iteration-count: 1 !important;
+            transition-duration: 0.01ms !important;
+        }
+    }
 }
 
-*:focus-visible {
-    outline: 2px solid #0079BF;
-    outline-offset: 2px;
+@layer components {
+    /* Focus ring, used across inputs, buttons, links */
+    .focus-ring {
+        @apply outline-none ring-offset-2 ring-offset-white focus-visible:ring-2 focus-visible:ring-brand-500;
+    }
 }

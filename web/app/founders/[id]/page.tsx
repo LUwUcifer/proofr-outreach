@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
-import { Alert, Spinner, Button } from '@/components/ui';
+import { Alert, Spinner, Button, Card, Badge } from '@/components/ui';
 import type { FounderDetail } from '@/lib/types';
 
 export default function FounderPage({ params }: { params: { id: string } }) {
@@ -22,23 +22,27 @@ export default function FounderPage({ params }: { params: { id: string } }) {
     if (!founder) return <div className="mx-auto max-w-3xl px-4 py-16"><Alert>{error || 'Founder not found'}</Alert></div>;
 
     const sources = founder.source_urls || {};
-    const sourceList = Object.entries(sources);
 
     return (
-        <div className="min-h-[calc(100vh-56px)] bg-trello-bg">
+        <div className="min-h-[calc(100vh-56px)] bg-ink-50">
             <div className="mx-auto max-w-3xl px-4 py-8">
-                <div className="mb-4">
-                    <Button variant="ghost" onClick={() => window.history.back()}>← Back</Button>
+                <div className="mb-4 animate-fade-in">
+                    <Button variant="ghost" size="sm" onClick={() => window.history.back()}>← Back</Button>
                 </div>
 
-                <div className="rounded-xl bg-white p-6 shadow-card">
-                    <div className="mb-4 flex items-start justify-between gap-3">
+                <Card className="animate-fade-in-up p-6">
+                    <div className="mb-5 flex items-start justify-between gap-3">
                         <div>
-                            <h1 className="text-2xl font-bold text-trello-navy">{founder.name}</h1>
-                            <p className="text-sm text-trello-gray">{founder.role}</p>
+                            <h1 className="text-2xl font-bold text-ink-900">{founder.name}</h1>
+                            <p className="text-sm text-ink-500">{founder.role}</p>
                         </div>
                         {founder.profile_url && (
-                            <a href={founder.profile_url} target="_blank" rel="noreferrer" className="text-sm text-trello-blue hover:underline">
+                            <a
+                                href={founder.profile_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-sm font-medium text-brand-600 hover:text-brand-700"
+                            >
                                 LinkedIn ↗
                             </a>
                         )}
@@ -56,61 +60,69 @@ export default function FounderPage({ params }: { params: { id: string } }) {
                     </div>
 
                     {founder.bio && (
-                        <div className="mt-5">
-                            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-trello-gray">About</h3>
-                            <p className="text-sm text-trello-navy/90">{founder.bio}</p>
+                        <div className="mt-6">
+                            <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-400">About</h3>
+                            <p className="text-sm leading-relaxed text-ink-700">{founder.bio}</p>
                         </div>
                     )}
 
                     {founder.experience.length > 0 && (
-                        <div className="mt-5">
-                            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-trello-gray">Experience</h3>
-                            <ul className="space-y-1 text-sm">
+                        <div className="mt-6">
+                            <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-400">Experience</h3>
+                            <ul className="divide-y divide-ink-100">
                                 {founder.experience.map((e, i) => (
-                                    <li key={i} className="flex justify-between gap-3 border-b border-trello-bg pb-1">
-                                        <span><span className="font-medium text-trello-navy">{e.role}</span> · {e.company}</span>
-                                        <span className="text-trello-gray">{e.years}</span>
+                                    <li key={i} className="flex justify-between gap-3 py-2 text-sm">
+                                        <span><span className="font-medium text-ink-900">{e.role}</span> · {e.company}</span>
+                                        <span className="text-ink-500 tabular-nums">{e.years}</span>
                                     </li>
                                 ))}
                             </ul>
                         </div>
                     )}
 
-                    {sourceList.length > 0 && (
-                        <div className="mt-5">
-                            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-trello-gray">Sources</h3>
+                    {Object.keys(sources).length > 0 && (
+                        <div className="mt-6">
+                            <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-400">Sources</h3>
                             <ul className="space-y-1 text-xs">
-                                {sourceList.map(([field, url]) => (
+                                {Object.entries(sources).map(([field, url]) => (
                                     <li key={field} className="flex gap-2">
-                                        <span className="text-trello-gray">{field}:</span>
-                                        <a href={url} target="_blank" rel="noreferrer" className="truncate text-trello-blue hover:underline">{url}</a>
+                                        <span className="text-ink-500">{field}:</span>
+                                        <a href={url} target="_blank" rel="noreferrer" className="truncate text-brand-600 hover:underline">{url}</a>
                                     </li>
                                 ))}
                             </ul>
                         </div>
                     )}
-                </div>
+                </Card>
 
-                <div className="mt-6 rounded-xl bg-white p-6 shadow-card">
-                    <h2 className="text-lg font-semibold text-trello-navy">{founder.startup.name}</h2>
-                    <p className="mt-1 text-sm text-trello-gray">{founder.startup.one_liner}</p>
-                    <div className="mt-3 grid gap-3 text-sm sm:grid-cols-3">
-                        <Section title="Sector">{founder.startup.sector || '—'}</Section>
-                        <Section title="Stage">{founder.startup.stage || '—'}</Section>
-                        <Section title="City">{founder.startup.city || '—'}</Section>
+                <Card className="animate-fade-in-up mt-5 p-6" >
+                    <div className="mb-1 flex items-center gap-2">
+                        <h2 className="text-lg font-semibold text-ink-900">{founder.startup.name}</h2>
+                        {founder.startup.sector && <Badge tone="brand">{founder.startup.sector}</Badge>}
+                        {founder.startup.stage && <Badge>{founder.startup.stage}</Badge>}
                     </div>
+                    <p className="text-sm text-ink-500">{founder.startup.one_liner}</p>
+
+                    <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+                        <Section title="City">{founder.startup.city || '—'}</Section>
+                        <Section title="Team">{founder.startup.team_size || '—'}</Section>
+                    </div>
+
                     {founder.startup.tech_stack.length > 0 && (
-                        <div className="mt-3">
-                            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-trello-gray">Tech stack</h3>
-                            <p className="text-sm">{founder.startup.tech_stack.join(', ')}</p>
+                        <div className="mt-4">
+                            <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-400">Tech stack</h3>
+                            <div className="flex flex-wrap gap-1.5">
+                                {founder.startup.tech_stack.map((t, i) => <Badge key={i} tone="neutral">{t}</Badge>)}
+                            </div>
                         </div>
                     )}
+
                     {founder.startup.why_picked && (
-                        <div className="mt-3 rounded bg-trello-bg p-3 text-xs text-trello-navy/80">
-                            <strong className="text-trello-navy">Why we picked it:</strong> {founder.startup.why_picked}
+                        <div className="mt-4 rounded-lg bg-ink-50 p-3 text-xs leading-relaxed text-ink-600">
+                            <strong className="text-ink-900">Why we picked it:</strong> {founder.startup.why_picked}
                         </div>
                     )}
-                </div>
+                </Card>
             </div>
         </div>
     );
@@ -119,8 +131,8 @@ export default function FounderPage({ params }: { params: { id: string } }) {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
     return (
         <div>
-            <h3 className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-trello-gray">{title}</h3>
-            <div className="text-sm text-trello-navy">{children}</div>
+            <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-400">{title}</h3>
+            <div className="text-sm text-ink-900">{children}</div>
         </div>
     );
 }

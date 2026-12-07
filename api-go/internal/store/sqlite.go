@@ -682,12 +682,14 @@ func scanDraftDetail(r scanner) (DraftDetail, error) {
 		fallback   sql.NullString
 		report     string
 		outreachID sql.NullString
+		profileID  string
 		created    string
 		updated    string
 		matchID    string
 	)
-	if err := r.Scan(&d.PublicID, &matchID, &d.Subject, &d.Body, &d.EditedBody,
-		&d.Generator, &fallback, &report, &outreachID, &created, &updated); err != nil {
+	if err := r.Scan(&d.PublicID, &matchID, &profileID, &d.Subject, &d.Body, &d.EditedBody,
+		&d.Generator, &fallback, &report, &outreachID, &d.FeaturedProjectIndex,
+		&created, &updated); err != nil {
 		return DraftDetail{}, err
 	}
 	if fallback.Valid {
@@ -699,21 +701,12 @@ func scanDraftDetail(r scanner) (DraftDetail, error) {
 	}
 	d.CreatedAt = parseTime(created)
 	d.UpdatedAt = parseTime(updated)
-	return DraftDetail{Draft: d, OutreachID: outreachID.String, MatchID: matchID}, nil
-}
-
-func (s *SQL) GetDraftByMatchPublicID(ctx context.Context, matchPublicID string) (DraftDetail, error) {
-	d, err := scanDraftDetail(s.db.QueryRowContext(ctx, qDraftByMatch, matchPublicID))
-	return d, notFound(err)
-}
-
-func (s *SQL) GetDraftByPublicID(ctx context.Context, draftPublicID string) (DraftDetail, error) {
-	d, err := scanDraftDetail(s.db.QueryRowContext(ctx, qDraftByID, draftPublicID))
-	return d, notFound(err)
+	return DraftDetail{Draft: d, OutreachID: outreachID.String, MatchID: matchID, ProfileID: profileID}, nil
 }
 
 func (s *SQL) UpsertDraftForMatch(ctx context.Context, matchPublicID, subject, body string,
-	generator string, fallbackReason *string, report models.ValidatorReport) (DraftDetail, error) {
+	generator string, fallbackReason *string, report models.ValidatorReport,
+	featuredProjectIndex int) (DraftDetail, error) {
 	reportJSON, err := db.MarshalJSONCol(report)
 	if err != nil {
 		return DraftDetail{}, err
@@ -734,33 +727,32 @@ func (s *SQL) UpsertDraftForMatch(ctx context.Context, matchPublicID, subject, b
 		return DraftDetail{}, notFound(err)
 	}
 
-	// Try UPDATE first, then INSERT if 0 rows affected.
 	res, err := tx.ExecContext(ctx, `UPDATE drafts
-		SET subject = ?2, body = ?3, generator = ?4, fallback_reason = ?5, validator_report = ?6,
+		SET subject = ?2, body = ?3, generator = ?4, fallback_reason = ?5,
+		    validator_report = ?6, featured_project_index = ?7,
 		    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
 		WHERE match_id = ?1`,
-		matchRowID, subject, body, generator, fallback, reportJSON)
+		matchRowID, subject, body, generator, fallback, reportJSON, featuredProjectIndex)
 	if err != nil {
 		return DraftDetail{}, err
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO drafts(match_id, subject, body, generator,
-			fallback_reason, validator_report)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
-			matchRowID, subject, body, generator, fallback, reportJSON); err != nil {
+			fallback_reason, validator_report, featured_project_index)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+			matchRowID, subject, body, generator, fallback, reportJSON, featuredProjectIndex); err != nil {
 			return DraftDetail{}, err
 		}
 	}
 
-	// Ensure an outreach row exists.
 	var draftRowID int64
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM drafts WHERE match_id = ?1`, matchRowID).Scan(&draftRowID); err != nil {
 		return DraftDetail{}, err
 	}
 	var outreachRowID int64
 	err = tx.QueryRowContext(ctx, qOutreachForDraft, draftRowID).Scan(&outreachRowID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if err == sql.ErrNoRows {
 		if _, err := tx.ExecContext(ctx, qCreateOutreachForDraft, draftRowID); err != nil {
 			return DraftDetail{}, err
 		}
@@ -772,6 +764,16 @@ func (s *SQL) UpsertDraftForMatch(ctx context.Context, matchPublicID, subject, b
 		return DraftDetail{}, err
 	}
 	return s.GetDraftByMatchPublicID(ctx, matchPublicID)
+}
+
+func (s *SQL) GetDraftByMatchPublicID(ctx context.Context, matchPublicID string) (DraftDetail, error) {
+	d, err := scanDraftDetail(s.db.QueryRowContext(ctx, qDraftByMatch, matchPublicID))
+	return d, notFound(err)
+}
+
+func (s *SQL) GetDraftByPublicID(ctx context.Context, draftPublicID string) (DraftDetail, error) {
+	d, err := scanDraftDetail(s.db.QueryRowContext(ctx, qDraftByID, draftPublicID))
+	return d, notFound(err)
 }
 
 func (s *SQL) UpdateDraftEdits(ctx context.Context, draftPublicID, subject, editedBody string, report models.ValidatorReport) (DraftDetail, error) {

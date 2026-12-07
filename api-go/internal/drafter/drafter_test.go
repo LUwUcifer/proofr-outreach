@@ -21,7 +21,7 @@ func TestGenerateUsesOnlyStoredFacts(t *testing.T) {
 		{Kind: "college", FounderFact: "IIT Bombay", Label: "Both studied at IIT Bombay"},
 	}
 
-	d := Generate(profile, founder, startup, hooks)
+	d := Generate(profile, founder, startup, hooks, -1)
 
 	for _, want := range []string{
 		"Rohan", "Aditi Rao", "IIT Bombay",
@@ -41,7 +41,7 @@ func TestGenerateWithNoHooks(t *testing.T) {
 	founder := models.Founder{Name: "Rohan Mehta"}
 	startup := models.Startup{Name: "Acme"}
 
-	d := Generate(profile, founder, startup, nil)
+	d := Generate(profile, founder, startup, nil, -1)
 	if !strings.Contains(d.Body, "Hi Rohan,") {
 		t.Fatalf("greeting missing: %q", d.Body)
 	}
@@ -52,10 +52,10 @@ func TestGenerateWithNoHooks(t *testing.T) {
 
 func TestGenerateHandlesMissingCollege(t *testing.T) {
 	profile := models.ProfileFacts{Name: "Aditi", City: "Bengaluru"}
-	founder := models.Founder{Name: "Rohan Rao"}
+	_ = models.Founder{Name: "Rohan Rao"}
 	startup := models.Startup{Name: "Acme"}
 
-	d := Generate(profile, founder, startup, nil)
+	d := Generate(profile, models.Founder{Name: "Rohan"}, startup, nil, -1)
 	if strings.Contains(d.Body, "studied at") {
 		t.Fatalf("body mentions college though none stored: %q", d.Body)
 	}
@@ -77,7 +77,7 @@ func TestProjectAchievementIsPreferred(t *testing.T) {
 	}
 	startup := models.Startup{Name: "Acme", OneLiner: "Builds tools"}
 
-	d := Generate(profile, models.Founder{Name: "Rohan"}, startup, nil)
+	d := Generate(profile, models.Founder{Name: "Rohan"}, startup, nil, -1)
 	if !strings.Contains(d.Body, "Won Smart India Hackathon 2019") {
 		t.Fatalf("achievement missing:\n%s", d.Body)
 	}
@@ -90,7 +90,7 @@ func TestGenerateOmitsEmptyProjectAndStartup(t *testing.T) {
 	// No projects, no one-liner: the two new sentences must not appear.
 	profile := models.ProfileFacts{Name: "Aditi Rao", College: "IIT Bombay"}
 	startup := models.Startup{Name: "Acme"}
-	d := Generate(profile, models.Founder{Name: "Rohan"}, startup, nil)
+	d := Generate(profile, models.Founder{Name: "Rohan"}, startup, nil, -1)
 
 	if strings.Contains(d.Body, "Recently I built") {
 		t.Fatalf("unexpected project sentence:\n%s", d.Body)
@@ -111,5 +111,28 @@ func TestFirstWord(t *testing.T) {
 		if got := firstWord(in); got != want {
 			t.Fatalf("firstWord(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestProjectChoiceIsHonored(t *testing.T) {
+	profile := models.ProfileFacts{
+		Name: "Aditi Rao",
+		Projects: []models.Project{
+			{Name: "Rate limiter", Achievements: []string{"Won Hackathon"}},
+			{Name: "Chat server", Description: "WebSockets in Rust"},
+		},
+	}
+	startup := models.Startup{Name: "Acme", OneLiner: "Builds tools"}
+
+	// choice 0 → Rate limiter (also what auto would pick, but explicit)
+	d := Generate(profile, models.Founder{Name: "Rohan"}, startup, nil, 0)
+	if !strings.Contains(d.Body, "Rate limiter") {
+		t.Fatalf("choice 0: %q", d.Body)
+	}
+	// choice 1 → Chat server (auto would pick Rate limiter, so this proves
+	// the explicit index overrides the auto logic).
+	d = Generate(profile, models.Founder{Name: "Rohan"}, startup, nil, 1)
+	if !strings.Contains(d.Body, "Chat server") || strings.Contains(d.Body, "Rate limiter") {
+		t.Fatalf("choice 1: %q", d.Body)
 	}
 }

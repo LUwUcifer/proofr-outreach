@@ -118,6 +118,29 @@ def test_skill_aliases_are_canonical():
 def test_inline_skills_line_is_not_a_project():
     facts, _ = extract_facts(CV_TEXT)
 
+def test_project_title_vs_wrapped_description():
+    text = """Maya Iyer
+Projects
+GoTorrent – BitTorrent Client in Go | Personal Project
+Sep 2026 – Present
+and the peer wire protocol; implemented a strict bencode decoder
+resume by re-hashing existing files
+Concurrent Web Crawler in Go | Personal Project
+Nov 2026 – Dec 2026
+worker pool keeping one request per host in flight
+"""
+    facts, _ = extract_facts(text)
+    assert len(facts["projects"]) == 2
+
+    p1 = facts["projects"][0]
+    assert p1["name"] == "GoTorrent – BitTorrent Client in Go | Personal Project"
+    assert "Sep 2026 – Present" in p1["description"]
+    assert "resume by re-hashing" in p1["description"]
+
+    p2 = facts["projects"][1]
+    assert p2["name"] == "Concurrent Web Crawler in Go | Personal Project"
+    assert "worker pool keeping one request" in p2["description"]
+
 def test_project_achievements_are_separated():
     text = """Maya Iyer
     Projects

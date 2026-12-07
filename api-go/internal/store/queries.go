@@ -24,17 +24,21 @@ JOIN startups s  ON s.id = f.startup_id
 LEFT JOIN drafts d ON d.match_id = m.id
 WHERE m.public_id = ?1`
 
-const qDraftByMatch = `SELECT d.public_id, m.public_id, d.subject, d.body, d.edited_body,
-d.generator, d.fallback_reason, d.validator_report, o.public_id, d.created_at, d.updated_at
+const qDraftByMatch = `SELECT d.public_id, m.public_id, p.public_id,
+d.subject, d.body, d.edited_body, d.generator, d.fallback_reason,
+d.validator_report, o.public_id, d.featured_project_index, d.created_at, d.updated_at
 FROM drafts d
-JOIN matches m ON m.id = d.match_id
+JOIN matches m  ON m.id = d.match_id
+JOIN profiles p ON p.id = m.profile_id
 LEFT JOIN outreach o ON o.draft_id = d.id
 WHERE m.public_id = ?1`
 
-const qDraftByID = `SELECT d.public_id, m.public_id, d.subject, d.body, d.edited_body,
-d.generator, d.fallback_reason, d.validator_report, o.public_id, d.created_at, d.updated_at
+const qDraftByID = `SELECT d.public_id, m.public_id, p.public_id,
+d.subject, d.body, d.edited_body, d.generator, d.fallback_reason,
+d.validator_report, o.public_id, d.featured_project_index, d.created_at, d.updated_at
 FROM drafts d
-JOIN matches m ON m.id = d.match_id
+JOIN matches m  ON m.id = d.match_id
+JOIN profiles p ON p.id = m.profile_id
 LEFT JOIN outreach o ON o.draft_id = d.id
 WHERE d.public_id = ?1`
 

@@ -6,12 +6,12 @@ import { api, ApiError } from '@/lib/api';
 import { Alert, Spinner, EmptyState } from '@/components/ui';
 import type { OutreachItem } from '@/lib/types';
 
-const COLUMNS: { key: OutreachItem['status']; title: string; border: string }[] = [
-    { key: 'drafted', title: 'Drafted', border: 'border-t-trello-gray' },
-    { key: 'test_sent', title: 'Test sent', border: 'border-t-trello-blue' },
-    { key: 'replied', title: 'Replied', border: 'border-t-trello-green' },
-    { key: 'follow_up', title: 'Follow up', border: 'border-t-trello-yellow' },
-    { key: 'closed', title: 'Closed', border: 'border-t-trello-red' },
+const COLUMNS: { key: OutreachItem['status']; title: string; dot: string }[] = [
+    { key: 'drafted', title: 'Drafted', dot: 'bg-ink-400' },
+    { key: 'test_sent', title: 'Test sent', dot: 'bg-brand-500' },
+    { key: 'replied', title: 'Replied', dot: 'bg-success-500' },
+    { key: 'follow_up', title: 'Follow up', dot: 'bg-warn-500' },
+    { key: 'closed', title: 'Closed', dot: 'bg-danger-500' },
 ];
 
 export default function OutreachPage({ params }: { params: { profileId: string } }) {
@@ -29,7 +29,7 @@ export default function OutreachPage({ params }: { params: { profileId: string }
 
     if (loading) {
         return (
-            <div className="board-bg">
+            <div className="surface-dark min-h-[calc(100vh-56px)]">
                 <div className="mx-auto max-w-7xl px-4 py-16"><Spinner label="Loading board…" /></div>
             </div>
         );
@@ -41,16 +41,16 @@ export default function OutreachPage({ params }: { params: { profileId: string }
     }));
 
     return (
-        <div className="board-bg">
-            <div className="mx-auto max-w-7xl px-4 py-6">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                    <div className="text-white">
-                        <h1 className="text-2xl font-bold">Outreach board</h1>
-                        <p className="text-sm text-white/80">Who you&apos;ve contacted and what happened next.</p>
+        <div className="surface-dark min-h-[calc(100vh-56px)]">
+            <div className="mx-auto max-w-7xl px-4 py-8">
+                <div className="animate-fade-in-up mb-6 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h1 className="text-2xl font-bold text-white">Outreach board</h1>
+                        <p className="mt-1 text-sm text-white/60">Who you&apos;ve contacted, and what happened next.</p>
                     </div>
                     <Link
                         href={`/profiles/${profileId}/matches`}
-                        className="rounded bg-white/20 px-3 py-1.5 text-sm font-medium text-white hover:bg-white/30"
+                        className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-sm font-medium text-white backdrop-blur transition-colors hover:bg-white/10"
                     >
                         ← Back to matches
                     </Link>
@@ -59,39 +59,53 @@ export default function OutreachPage({ params }: { params: { profileId: string }
                 {error && <div className="mb-4"><Alert>{error}</Alert></div>}
 
                 {items && items.length === 0 ? (
-                    <div className="rounded-xl bg-white p-8 shadow-list">
+                    <div className="rounded-xl bg-white/95 p-8 shadow-xl backdrop-blur">
                         <EmptyState
                             title="Nothing on the board yet"
                             description="Draft and test-send your first email from the matches page."
+                            action={
+                                <Link href={`/profiles/${profileId}/matches`}>
+                                    <button className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-700">
+                                        Go to matches →
+                                    </button>
+                                </Link>
+                            }
                         />
                     </div>
                 ) : (
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-5">
-                        {grouped.map(col => (
-                            <div key={col.key} className="rounded-lg bg-trello-bg/95 shadow-list">
-                                <div className={`border-t-4 ${col.border} px-3 py-2`}>
-                                    <div className="flex items-center justify-between">
-                                        <h3 className="text-sm font-semibold text-trello-navy">{col.title}</h3>
-                                        <span className="rounded bg-trello-bg-hover px-1.5 text-xs font-medium text-trello-gray">
-                      {col.cards.length}
-                    </span>
+                        {grouped.map((col, colIdx) => (
+                            <div
+                                key={col.key}
+                                className="glass animate-fade-in-up rounded-xl border border-white/10 p-3"
+                                style={{ animationDelay: `${colIdx * 60}ms` }}
+                            >
+                                <div className="mb-3 flex items-center justify-between px-1">
+                                    <div className="flex items-center gap-2">
+                                        <span className={`h-2 w-2 rounded-full ${col.dot}`} />
+                                        <h3 className="text-sm font-semibold text-white">{col.title}</h3>
                                     </div>
+                                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-medium text-white/70 tabular-nums">
+                    {col.cards.length}
+                  </span>
                                 </div>
-                                <ul className="space-y-2 p-2">
+                                <ul className="stagger space-y-2" style={{ '--stagger-delay': '40ms' } as React.CSSProperties}>
                                     {col.cards.length === 0 && (
-                                        <li className="rounded border border-dashed border-trello-bg-hover-2 p-3 text-center text-xs text-trello-gray">
-                                            Nothing here
+                                        <li className="rounded-lg border border-dashed border-white/15 p-4 text-center text-xs text-white/40">
+                                            Empty
                                         </li>
                                     )}
-                                    {col.cards.map(card => (
-                                        <li key={card.id}>
+                                    {col.cards.map((card, i) => (
+                                        <li key={card.id} style={{ '--i': i } as React.CSSProperties}>
                                             <Link
                                                 href={`/matches/${card.match_id}`}
-                                                className="block rounded bg-white p-3 shadow-card transition-shadow hover:shadow-card-hover"
+                                                className="group block rounded-lg bg-white p-3 shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl"
                                             >
-                                                <p className="text-sm font-semibold text-trello-navy">{card.founder_name}</p>
-                                                <p className="text-xs text-trello-gray">{card.startup_name}</p>
-                                                <p className="mt-1 truncate text-xs text-trello-navy/80">{card.subject}</p>
+                                                <p className="text-sm font-semibold text-ink-900 group-hover:text-brand-600">
+                                                    {card.founder_name}
+                                                </p>
+                                                <p className="text-xs text-ink-500">{card.startup_name}</p>
+                                                <p className="mt-1.5 truncate text-xs text-ink-700">{card.subject}</p>
                                             </Link>
                                         </li>
                                     ))}

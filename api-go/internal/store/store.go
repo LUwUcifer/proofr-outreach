@@ -25,6 +25,7 @@ type DraftDetail struct {
 	models.Draft
 	OutreachID string `json:"outreach_id,omitempty"`
 	MatchID    string `json:"match_id"`
+	ProfileID  string `json:"profile_id"`
 }
 
 type Store interface {
@@ -53,7 +54,9 @@ type Store interface {
 	GetMatchByPublicID(ctx context.Context, publicID string) (MatchDetail, error)
 	GetDraftByMatchPublicID(ctx context.Context, matchPublicID string) (DraftDetail, error)
 	GetDraftByPublicID(ctx context.Context, draftPublicID string) (DraftDetail, error)
-	UpsertDraftForMatch(ctx context.Context, matchPublicID, subject, body string, generator string, fallbackReason *string, report models.ValidatorReport) (DraftDetail, error)
+	UpsertDraftForMatch(ctx context.Context, matchPublicID, subject, body string,
+		generator string, fallbackReason *string, report models.ValidatorReport,
+		featuredProjectIndex int) (DraftDetail, error)
 	UpdateDraftEdits(ctx context.Context, draftPublicID, subject, editedBody string, report models.ValidatorReport) (DraftDetail, error)
 	MarkTestSent(ctx context.Context, draftPublicID string) (OutreachDetail, error)
 	GetProfileByMatchPublicID(ctx context.Context, matchPublicID string) (models.Profile, error)

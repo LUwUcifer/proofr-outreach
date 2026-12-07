@@ -767,6 +767,10 @@ func buildWhitelist(profile models.ProfileFacts, founder models.Founder, startup
 	return w
 }
 
+type createDraftBody struct {
+	ProjectIndex *int `json:"project_index"`
+}
+
 func (d Deps) createDraft(w http.ResponseWriter, r *http.Request) {
 	matchID, ok := pathID(w, r, "matchId")
 	if !ok {
@@ -774,13 +778,20 @@ func (d Deps) createDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	force := r.URL.Query().Get("force") == "true"
 
+	var b createDraftBody
+	if r.ContentLength > 0 {
+		if !readJSON(w, r, &b) {
+			return
+		}
+	}
+
 	match, err := d.Store.GetMatchByPublicID(r.Context(), matchID)
 	if err != nil {
 		d.fail(w, err)
 		return
 	}
 
-	// If a draft already exists with user edits, refuse unless force.
+	// Refuse to discard user edits unless force=true.
 	if match.DraftID != "" && !force {
 		if existing, err := d.Store.GetDraftByPublicID(r.Context(), match.DraftID); err == nil {
 			if existing.EditedBody != "" {
@@ -791,28 +802,33 @@ func (d Deps) createDraft(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Load profile for user facts.
-	profile, err := d.Store.GetProfile(r.Context(), match.Match.PublicID)
-	_ = profile // match doesn't carry profile; loaded via profile_id below
-	// Actually the profile is fetched from match.ProfileID — but MatchDetail
-	// doesn't expose profile_id publicly. The store returns it as a string
-	// in MatchDetail.Match.ProfileID via the JSON response in ListMatches;
-	// in the DB-level Match struct, ProfileID is int64.
-	// Simpler: fetch the profile through the match's profile public id.
-	// For the write path, we don't have it publicly — get it from the store:
+	// Determine the project to feature: explicit body wins, otherwise reuse
+	// what the existing draft chose, otherwise -1 (auto).
+	projectIndex := -1
+	if b.ProjectIndex != nil {
+		projectIndex = *b.ProjectIndex
+	} else if match.DraftID != "" {
+		if existing, err := d.Store.GetDraftByPublicID(r.Context(), match.DraftID); err == nil {
+			projectIndex = existing.FeaturedProjectIndex
+		}
+	}
+
 	profileDetail, err := d.Store.GetProfileByMatchPublicID(r.Context(), match.Match.PublicID)
 	if err != nil {
 		d.fail(w, err)
 		return
 	}
+	if projectIndex < -1 || projectIndex >= len(profileDetail.Facts.Projects) {
+		writeError(w, http.StatusBadRequest, "bad_request", "project_index out of range")
+		return
+	}
 
-	tpl := drafter.Generate(profileDetail.Facts, match.Founder, match.Startup, match.Hooks)
+	tpl := drafter.Generate(profileDetail.Facts, match.Founder, match.Startup, match.Hooks, projectIndex)
 
 	body := tpl.Body
 	generator := models.GeneratorTemplate
 	var fallbackReason *string
 
-	// Optional LLM rewrite.
 	if d.EnableOllama {
 		if rewritten, err := d.mlDraft(r.Context(), tpl.Subject, tpl.Body,
 			match.Hooks, profileDetail.Facts, match.Founder, match.Startup); err == nil {
@@ -828,18 +844,17 @@ func (d Deps) createDraft(w http.ResponseWriter, r *http.Request) {
 		fallbackReason = &reason
 	}
 
-	// Validate the final body.
 	whitelist := buildWhitelist(profileDetail.Facts, match.Founder, match.Startup, match.Hooks)
 	report := validator.Validate(body, whitelist)
 
-	draft, err := d.Store.UpsertDraftForMatch(r.Context(), matchID, tpl.Subject, body, generator, fallbackReason, report)
+	draft, err := d.Store.UpsertDraftForMatch(r.Context(), matchID, tpl.Subject, body, generator,
+		fallbackReason, report, projectIndex)
 	if err != nil {
 		d.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, draft)
 }
-
 func (d Deps) getDraft(w http.ResponseWriter, r *http.Request) {
 	matchID, ok := pathID(w, r, "matchId")
 	if !ok {

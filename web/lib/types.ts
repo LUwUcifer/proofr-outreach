@@ -138,6 +138,22 @@ export interface OutreachEvent {
     created_at: string;
 }
 
+export interface Draft {
+    id: string;
+    match_id: string;
+    profile_id: string;
+    subject: string;
+    body: string;
+    edited_body: string;
+    generator: 'template' | 'llm';
+    fallback_reason?: string | null;
+    validator_report: ValidatorReport;
+    featured_project_index: number;
+    outreach_id?: string;
+    created_at: string;
+    updated_at: string;
+}
+
 export interface OutreachDetail extends OutreachItem {
     events: OutreachEvent[];
 }
