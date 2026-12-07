@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/luwucifer/proofr-outreach/api-go/internal/db"
 	"github.com/luwucifer/proofr-outreach/api-go/internal/models"
 	"github.com/luwucifer/proofr-outreach/api-go/internal/store"
 )
@@ -49,9 +52,11 @@ func (f fakeStore) UpdateOutreach(_ context.Context, id string, s, n *string) (s
 	return f.updateOut(id, s, n)
 }
 
-func api(fs fakeStore) http.Handler {
+func api(fs fakeStore) http.Handler { return apiWithML(fs, "http://127.0.0.1:1") }
+
+func apiWithML(fs fakeStore, mlURL string) http.Handler {
 	return New(Deps{
-		DB: fakePinger{}, Store: fs, MLURL: "http://127.0.0.1:1", AllowedOrigin: "https://app.example",
+		DB: fakePinger{}, Store: fs, MLURL: mlURL, AllowedOrigin: "https://app.example",
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 }
@@ -133,6 +138,163 @@ func TestMalformedIDsNeverReachTheStore(t *testing.T) {
 	}
 }
 
+func TestCreateProfile(t *testing.T) {
+	var got models.ProfileFacts
+	h := api(fakeStore{createProfile: func(f models.ProfileFacts) (models.Profile, error) {
+		got = f
+		return models.Profile{PublicID: pid, Facts: f}, nil
+	}})
+	rec := do(h, "POST", "/api/v1/profiles", "application/json", `{"facts":{"name":" K ","college":"IIIT"}}`)
+	wantCode(t, rec, 201)
+	if got.Name != "K" {
+		t.Fatalf("name not trimmed: %q", got.Name)
+	}
+	if !strings.Contains(rec.Body.String(), `"id":"`+pid+`"`) || strings.Contains(rec.Body.String(), `"ID"`) {
+		t.Fatalf("response must expose only the opaque id: %s", rec.Body)
+	}
+
+	wantCode(t, do(h, "POST", "/api/v1/profiles", "application/json", `{"facts":{"college":"IIIT"}}`), 400)
+	wantCode(t, do(h, "POST", "/api/v1/profiles", "application/json", `{"facts":{"name":"K"}}`), 400)
+	wantCode(t, do(h, "POST", "/api/v1/profiles", "application/json", `{"facts":{"name":"K","college":"X"},"extra":1}`), 400)
+	wantCode(t, do(h, "POST", "/api/v1/profiles", "application/json", `not json`), 400)
+	// An empty multipart body is a malformed form, not "not implemented".
+	wantCode(t, do(h, "POST", "/api/v1/profiles", "multipart/form-data; boundary=x", ""), 400)
+	wantCode(t, do(h, "POST", "/api/v1/profiles", "text/plain", "hi"), 415)
+
+	big := `{"facts":{"name":"K","college":"X","skills":["` + strings.Repeat("a", 2<<20) + `"]}}`
+	wantCode(t, do(h, "POST", "/api/v1/profiles", "application/json", big), 413)
+}
+
+// ---- CV upload ----
+
+// multipartBody builds a multipart/form-data body with one file part.
+func multipartBody(t *testing.T, field, filename string, data []byte) (contentType, body string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile(field, filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return mw.FormDataContentType(), buf.String()
+}
+
+// fakeML answers every request with the given status and JSON body.
+func fakeML(t *testing.T, status int, body string) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func echoStore(got *models.ProfileFacts) fakeStore {
+	return fakeStore{createProfile: func(f models.ProfileFacts) (models.Profile, error) {
+		*got = f
+		return models.Profile{PublicID: pid, Facts: f}, nil
+	}}
+}
+
+func TestCreateProfileFromCV(t *testing.T) {
+	var got models.ProfileFacts
+	ml := fakeML(t, 200, `{"facts":{"name":" Aditi Rao ","college":"IIT Bombay","skills":["Go"]},`+
+		`"warnings":["no college keyword found"],"raw_text_chars":42}`)
+	h := apiWithML(echoStore(&got), ml)
+
+	ct, body := multipartBody(t, "file", "cv.pdf", []byte("%PDF-fake"))
+	rec := do(h, "POST", "/api/v1/profiles", ct, body)
+	wantCode(t, rec, 201)
+	if got.Name != "Aditi Rao" || got.College != "IIT Bombay" {
+		t.Fatalf("facts not stored/trimmed: %+v", got)
+	}
+	if !strings.Contains(rec.Body.String(), `"parse_warnings":["no college keyword found"]`) ||
+		!strings.Contains(rec.Body.String(), `"id":"`+pid+`"`) {
+		t.Fatalf("body = %s", rec.Body)
+	}
+}
+
+func TestCreateProfileFromCVKeepsIncompleteFacts(t *testing.T) {
+	// The extractor warns "user must fill it", so the profile must still be
+	// created; otherwise the user never reaches the editable facts form.
+	var got models.ProfileFacts
+	ml := fakeML(t, 200, `{"facts":{"name":"Aditi Rao","college":""},`+
+		`"warnings":["no college keyword found; user must fill it"],"raw_text_chars":42}`)
+	h := apiWithML(echoStore(&got), ml)
+
+	ct, body := multipartBody(t, "file", "cv.docx", []byte("PK-fake"))
+	wantCode(t, do(h, "POST", "/api/v1/profiles", ct, body), 201)
+	if got.Name != "Aditi Rao" || got.College != "" {
+		t.Fatalf("facts = %+v", got)
+	}
+}
+
+func TestCreateProfileFromCVMapsMLErrors(t *testing.T) {
+	cases := []struct {
+		name     string
+		mlStatus int
+		want     int
+	}{
+		{"unsupported type", 415, 415},
+		{"no text (scanned)", 422, 422},
+		{"ml says bad request", 400, 422},
+		{"ml says too large", 413, 413},
+		{"ml crashed", 500, 502},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ml := fakeML(t, c.mlStatus, `{"detail":"internal detail that must not leak"}`)
+			h := apiWithML(fakeStore{}, ml) // a store call would panic -> 500
+			ct, body := multipartBody(t, "file", "cv.pdf", []byte("x"))
+			rec := do(h, "POST", "/api/v1/profiles", ct, body)
+			wantCode(t, rec, c.want)
+			if strings.Contains(rec.Body.String(), "internal detail") {
+				t.Fatal("ML error text must not leak to the client")
+			}
+		})
+	}
+}
+
+func TestCreateProfileFromCVMLUnreachable(t *testing.T) {
+	h := api(fakeStore{}) // MLURL points at a closed port
+	ct, body := multipartBody(t, "file", "cv.pdf", []byte("x"))
+	wantCode(t, do(h, "POST", "/api/v1/profiles", ct, body), 502)
+}
+
+func TestCreateProfileFromCVRejectsBadUploads(t *testing.T) {
+	h := apiWithML(fakeStore{}, fakeML(t, 200, `{}`))
+
+	ct, body := multipartBody(t, "wrong", "cv.pdf", []byte("x"))
+	wantCode(t, do(h, "POST", "/api/v1/profiles", ct, body), 400) // no 'file' field
+
+	ct, body = multipartBody(t, "file", "cv.pdf", nil)
+	wantCode(t, do(h, "POST", "/api/v1/profiles", ct, body), 400) // empty file
+
+	// One byte over the cap: rejected, not truncated into a corrupt PDF.
+	ct, body = multipartBody(t, "file", "cv.pdf", bytes.Repeat([]byte("a"), maxUpload+1))
+	wantCode(t, do(h, "POST", "/api/v1/profiles", ct, body), 413)
+
+	// Far over the cap: the body limit stops it before it spills to disk.
+	ct, body = multipartBody(t, "file", "cv.pdf", bytes.Repeat([]byte("a"), maxUpload+multipartPadding+1))
+	wantCode(t, do(h, "POST", "/api/v1/profiles", ct, body), 413)
+}
+
+func TestCreateProfileFromCVRejectsOversizedFacts(t *testing.T) {
+	long := strings.Repeat("a", maxTextLen+1)
+	ml := fakeML(t, 200, `{"facts":{"name":"A","college":"B","skills":["`+long+`"]},"warnings":[],"raw_text_chars":1}`)
+	h := apiWithML(fakeStore{}, ml)
+	ct, body := multipartBody(t, "file", "cv.pdf", []byte("x"))
+	wantCode(t, do(h, "POST", "/api/v1/profiles", ct, body), 422)
+}
+
 func TestConfirmRejectsIncompleteProfile(t *testing.T) {
 	h := api(fakeStore{getProfile: func(string) (models.Profile, error) {
 		return models.Profile{PublicID: pid, Facts: models.ProfileFacts{Name: "K"}}, nil // no college
@@ -194,4 +356,113 @@ func TestPatchOutreach(t *testing.T) {
 		t.Fatal("notes-only patch must leave status nil")
 	}
 	wantCode(t, do(h, "PATCH", path, "application/json", `{"notes":""}`), 200) // clearing notes is allowed
+}
+
+func TestRunMatchingHappyPath(t *testing.T) {
+	mlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/embed" {
+			http.NotFound(w, r)
+			return
+		}
+		vec := make([]float32, 384)
+		vec[0] = 1
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"embedding": vec, "dim": 384, "backend": "fallback",
+		})
+	}))
+	defer mlSrv.Close()
+
+	ctx := context.Background()
+	database, err := db.Open(ctx, db.DriverName, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if err := db.Migrate(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+	st := store.NewSQL(database)
+
+	for _, q := range []string{
+		`INSERT INTO startups(id, name, domain) VALUES (1,'Acme','acme.com')`,
+		`INSERT INTO founders(id, startup_id, name, college, city, past_companies, interests)
+		 VALUES (1,1,'Ravi','IIT Bombay','Bengaluru','["Stripe"]','["Go"]')`,
+		`INSERT INTO founders(id, startup_id, name, college, city, past_companies, interests)
+		 VALUES (2,1,'Sita','IIT Delhi','Mumbai','[]','[]')`,
+	} {
+		if _, err := database.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	p, err := st.CreateProfile(ctx, models.ProfileFacts{
+		Name: "Aditi", College: "IIT Bombay", City: "Bengaluru",
+		Companies: []string{"Stripe"}, Skills: []string{"Go"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ConfirmProfile(ctx, p.PublicID); err != nil {
+		t.Fatal(err)
+	}
+
+	api := New(Deps{
+		DB: database, Store: st, MLURL: mlSrv.URL,
+		AllowedOrigin: "http://localhost:3000",
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	ts := httptest.NewServer(api)
+	defer ts.Close()
+
+	req, _ := http.NewRequest("POST", ts.URL+"/api/v1/profiles/"+p.PublicID+"/matches", nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(res.Body)
+		t.Fatalf("status %d: %s", res.StatusCode, body)
+	}
+	var out struct {
+		Items []store.MatchDetail `json:"items"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Items) != 2 {
+		t.Fatalf("got %d items, want 2", len(out.Items))
+	}
+	if out.Items[0].Founder.Name != "Ravi" {
+		t.Fatalf("want Ravi first, got %s", out.Items[0].Founder.Name)
+	}
+	if out.Items[0].Rank != 1 || out.Items[1].Rank != 2 {
+		t.Fatalf("ranks: %d %d", out.Items[0].Rank, out.Items[1].Rank)
+	}
+}
+
+func TestRunMatchingRejectsUnconfirmed(t *testing.T) {
+	ctx := context.Background()
+	database, err := db.Open(ctx, db.DriverName, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	_ = db.Migrate(ctx, database)
+	st := store.NewSQL(database)
+
+	p, _ := st.CreateProfile(ctx, models.ProfileFacts{Name: "Aditi", College: "IIT Bombay"})
+
+	api := New(Deps{DB: database, Store: st, MLURL: "http://127.0.0.1:1",
+		AllowedOrigin: "http://localhost:3000",
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil))})
+	ts := httptest.NewServer(api)
+	defer ts.Close()
+
+	req, _ := http.NewRequest("POST", ts.URL+"/api/v1/profiles/"+p.PublicID+"/matches", nil)
+	res, _ := http.DefaultClient.Do(req)
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("want 409, got %d", res.StatusCode)
+	}
 }

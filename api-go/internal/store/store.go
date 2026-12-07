@@ -38,6 +38,11 @@ type Store interface {
 	// UpdateOutreach applies a manual status and/or notes change. A status
 	// change appends an event; a notes-only change does not.
 	UpdateOutreach(ctx context.Context, publicID string, status *string, notes *string) (OutreachDetail, error)
+	ListFoundersWithStartup(ctx context.Context) ([]FounderWithStartup, error)
+	UpdateFounderEmbedding(ctx context.Context, founderID int64, blob []byte) error
+	UpdateProfileEmbedding(ctx context.Context, profilePublicID string, blob []byte) error
+	ReplaceMatches(ctx context.Context, profilePublicID string, matches []MatchInput) error
+	ListMatches(ctx context.Context, profilePublicID string) ([]MatchDetail, error)
 }
 
 type StartupFilter struct {
@@ -64,6 +69,28 @@ type Stats struct {
 	FoundersByEmailStatus map[string]int `json:"founders_by_email_status"`
 	StartupsBySector      map[string]int `json:"startups_by_sector"`
 	StartupsByCity        map[string]int `json:"startups_by_city"`
+}
+
+type FounderWithStartup struct {
+	Founder models.Founder
+	Startup models.Startup
+}
+
+type MatchInput struct {
+	FounderID  int64
+	Rank       int
+	Score      float64
+	RuleScore  float64
+	EmbedScore float64
+	Hooks      []models.Hook
+	Reason     string
+}
+
+type MatchDetail struct {
+	models.Match
+	Founder models.Founder `json:"founder"`
+	Startup models.Startup `json:"startup"`
+	DraftID string         `json:"draft_id,omitempty"`
 }
 
 type OutreachFilter struct {

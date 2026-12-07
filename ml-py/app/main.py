@@ -1,15 +1,19 @@
 """FastAPI ML service: /parse, /embed, /health."""
+import logging
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.embed import embed
-from app.extract import extract_text
+from app.extract import UnsupportedFileType, extract_text
 from app.facts import extract_facts
 
 MAX_UPLOAD = 5 * 1024 * 1024
+
+log = logging.getLogger("proofr-ml")
 
 
 class Settings(BaseSettings):
@@ -58,19 +62,24 @@ async def root() -> dict[str, str]:
     return {"service": "proofr-ml", "version": "0.2.0"}
 
 
+# `def`, not `async def`: PDF parsing is CPU-bound, and FastAPI runs sync
+# endpoints in a threadpool, so a slow parse cannot block /health.
 @app.post("/parse", response_model=ParseResponse)
-async def parse(file: UploadFile = File(...)) -> ParseResponse:
-    data = await file.read()
+def parse(file: Annotated[UploadFile, File()]) -> ParseResponse:
+    data = file.file.read(MAX_UPLOAD + 1)  # never buffer more than the cap
     if len(data) > MAX_UPLOAD:
         raise HTTPException(status_code=413, detail="file too large (max 5 MB)")
     if not data:
         raise HTTPException(status_code=400, detail="empty file")
     try:
         text = extract_text(file.filename or "", data)
-    except ValueError as e:
-        raise HTTPException(status_code=415, detail=str(e))
-    except Exception as e:  # malformed PDF/DOCX
-        raise HTTPException(status_code=422, detail=f"could not read file: {e}")
+    except UnsupportedFileType as e:
+        raise HTTPException(status_code=415, detail=str(e)) from e
+    except Exception as e:  # malformed or encrypted PDF/DOCX
+        log.warning("could not read %r: %s", file.filename, e)
+        raise HTTPException(
+            status_code=422, detail="could not read file (corrupt or password-protected?)"
+        ) from e
     if not text:
         raise HTTPException(status_code=422, detail="no text extracted; scanned PDF?")
     facts, warnings = extract_facts(text)
@@ -78,6 +87,6 @@ async def parse(file: UploadFile = File(...)) -> ParseResponse:
 
 
 @app.post("/embed", response_model=EmbedResponse)
-async def embed_endpoint(req: EmbedRequest) -> EmbedResponse:
+def embed_endpoint(req: EmbedRequest) -> EmbedResponse:
     vec, backend = embed(req.text)
     return EmbedResponse(embedding=vec, dim=len(vec), backend=backend)

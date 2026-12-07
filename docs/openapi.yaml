@@ -25,12 +25,14 @@ paths:
       summary: Upload a CV (PDF or DOCX) or create a profile from typed facts
       operationId: createProfile
       description: >
-        multipart/form-data with a `file` part (max 5 MB), or application/json
-        with `facts`. The ML service extracts facts; nothing is matched until
-        the profile is confirmed. When the profile is created from a CV upload,
-        the 201 body also includes `parse_warnings` — a list of facts the
-        rule-based extractor could not fill, for the user to fix in the
-        editable form.
+        multipart/form-data with a `file` part (PDF, DOCX or TXT, max 5 MB), or
+        application/json with `facts`. The ML service extracts facts; nothing
+        is matched until the profile is confirmed. When the profile is created
+        from a CV upload, the 201 body also includes `parse_warnings`, a list
+        of facts the rule-based extractor guessed or could not fill. The
+        extractor may leave `name` or `college` empty: the profile is still
+        created so the user can complete it in the editable form, and
+        `POST /profiles/{id}/confirm` returns 422 until both are set.
       requestBody:
         required: true
         content:
@@ -49,10 +51,10 @@ paths:
       responses:
         "201": { description: Profile created, content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } } }
         "400": { $ref: "#/components/responses/Error" }
-        "413": { $ref: "#/components/responses/Error" }
-        "415": { $ref: "#/components/responses/Error" }
-        "422": { description: Parsed CV is missing required facts (name, college), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "502": { description: The ML service could not parse the file, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "413": { description: File larger than 5 MB, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "415": { description: Unsupported file type (use PDF, DOCX or TXT), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: No text could be read from the file (scanned or encrypted PDF) or the parsed facts exceed size limits, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "502": { description: The ML service failed or was unreachable, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /profiles/{profileId}:
     parameters: [ { $ref: "#/components/parameters/ProfileId" } ]

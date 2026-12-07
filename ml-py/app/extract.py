@@ -6,9 +6,15 @@ import io
 from docx import Document
 from pypdf import PdfReader
 
+MAX_PAGES = 30  # a CV is short; cap work on pathological uploads
+
+
+class UnsupportedFileType(ValueError):
+    """The file extension is not one we can read (maps to HTTP 415)."""
+
 
 def extract_text(filename: str, data: bytes) -> str:
-    """Dispatch on extension. Raises ValueError for unsupported types."""
+    """Dispatch on extension. Raises UnsupportedFileType for other types."""
     name = filename.lower()
     if name.endswith(".pdf"):
         return _pdf_text(data)
@@ -16,12 +22,12 @@ def extract_text(filename: str, data: bytes) -> str:
         return _docx_text(data)
     if name.endswith((".txt", ".md")):
         return data.decode("utf-8", errors="replace")
-    raise ValueError(f"unsupported file type: {filename}")
-
+    raise UnsupportedFileType(f"unsupported file type: {filename}")
 
 def _pdf_text(data: bytes) -> str:
     reader = PdfReader(io.BytesIO(data))
-    return "\n".join(page.extract_text() or "" for page in reader.pages).strip()
+    pages = reader.pages[:MAX_PAGES]
+    return "\n".join(page.extract_text() or "" for page in pages).strip()
 
 
 def _docx_text(data: bytes) -> str:

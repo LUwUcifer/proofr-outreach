@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/luwucifer/proofr-outreach/api-go/internal/matcher"
 	"github.com/luwucifer/proofr-outreach/api-go/internal/models"
 	"github.com/luwucifer/proofr-outreach/api-go/internal/store"
 )
@@ -23,6 +24,9 @@ const (
 	maxLimit     = 100
 	maxListItems = 100
 	maxTextLen   = 2000
+
+	maxUpload        = 5 << 20 // CV file, in bytes
+	multipartPadding = 1 << 20 // boundaries and headers around the file part
 )
 
 var publicIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -42,6 +46,9 @@ func (d Deps) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/outreach", d.listOutreach)
 	mux.HandleFunc("GET /api/v1/outreach/{outreachId}", d.getOutreach)
 	mux.HandleFunc("PATCH /api/v1/outreach/{outreachId}", d.updateOutreach)
+
+	mux.HandleFunc("POST /api/v1/profiles/{profileId}/matches", d.runMatching)
+	mux.HandleFunc("GET /api/v1/profiles/{profileId}/matches", d.listMatches)
 }
 
 // ---- helpers ----
@@ -108,7 +115,9 @@ func parseLimit(w http.ResponseWriter, r *http.Request) (int, bool) {
 	return n, true
 }
 
-// validateFacts trims text and enforces the required fields and size caps.
+// validateFacts is the full check used wherever the user must have supplied
+// a complete profile: JSON create, update, and confirm. It trims text and
+// requires name and college, then applies the size caps.
 func validateFacts(f *models.ProfileFacts) string {
 	f.Name, f.College = strings.TrimSpace(f.Name), strings.TrimSpace(f.College)
 	if f.Name == "" {
@@ -117,6 +126,15 @@ func validateFacts(f *models.ProfileFacts) string {
 	if f.College == "" {
 		return "college is required"
 	}
+	return validateFactLimits(f)
+}
+
+// validateFactLimits trims name and college and enforces only the size caps.
+// The CV-upload path uses it directly: the extractor may legitimately leave
+// name or college empty, and the user completes them in the editable form.
+// Confirm still requires both through validateFacts.
+func validateFactLimits(f *models.ProfileFacts) string {
+	f.Name, f.College = strings.TrimSpace(f.Name), strings.TrimSpace(f.College)
 	lists := [][]string{f.Skills, f.Companies, f.Positions, f.Interests, f.Achievements}
 	for _, l := range lists {
 		if len(l) > maxListItems {
@@ -243,50 +261,94 @@ func (d Deps) createProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, createProfileResponse{Profile: p})
 
 	case strings.HasPrefix(ct, "multipart/form-data"):
-		if err := r.ParseMultipartForm(5 << 20); err != nil {
-			writeError(w, http.StatusBadRequest, "bad_request", "invalid multipart form")
-			return
-		}
-		file, hdr, err := r.FormFile("file")
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "bad_request", "missing 'file' field")
-			return
-		}
-		defer file.Close()
-		data, err := io.ReadAll(io.LimitReader(file, 5<<20))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "bad_request", "could not read file")
-			return
-		}
-		if len(data) == 0 {
-			writeError(w, http.StatusBadRequest, "bad_request", "empty file")
-			return
-		}
-
-		parsed, err := d.parseCV(r.Context(), hdr.Filename, data)
-		if err != nil {
-			d.Logger.Error("ml parse", "filename", hdr.Filename, "err", err)
-			writeError(w, http.StatusBadGateway, "upstream_error", "CV parsing failed")
-			return
-		}
-		if msg := validateFacts(&parsed.Facts); msg != "" {
-			writeError(w, http.StatusUnprocessableEntity, "unprocessable",
-				"parsed CV is missing required facts: "+msg)
-			return
-		}
-		p, err := d.Store.CreateProfile(r.Context(), parsed.Facts)
-		if err != nil {
-			d.fail(w, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, createProfileResponse{
-			Profile:       p,
-			ParseWarnings: parsed.Warnings,
-		})
+		d.createProfileFromCV(w, r)
 
 	default:
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media", "use application/json or multipart/form-data")
 	}
+}
+
+func (d Deps) createProfileFromCV(w http.ResponseWriter, r *http.Request) {
+	// ParseMultipartForm's argument only caps memory; bigger parts spill to
+	// disk. The body cap is what actually bounds the upload.
+	r.Body = http.MaxBytesReader(w, r.Body, maxUpload+multipartPadding)
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		var tooBig *http.MaxBytesError
+		// The string check covers Go versions where multipart does not wrap
+		// the reader's error with %w.
+		if errors.As(err, &tooBig) || strings.Contains(err.Error(), "request body too large") {
+			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "file too large (max 5 MB)")
+		} else {
+			writeError(w, http.StatusBadRequest, "bad_request", "invalid multipart form")
+		}
+		return
+	}
+	defer func() { _ = r.MultipartForm.RemoveAll() }() // delete spilled temp files
+
+	file, hdr, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "missing 'file' field")
+		return
+	}
+	defer file.Close()
+
+	// Read one byte past the limit so an oversized file is rejected instead
+	// of being silently truncated into a corrupt PDF.
+	data, err := io.ReadAll(io.LimitReader(file, maxUpload+1))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "could not read file")
+		return
+	}
+	if len(data) > maxUpload {
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", "file too large (max 5 MB)")
+		return
+	}
+	if len(data) == 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "empty file")
+		return
+	}
+
+	parsed, err := d.parseCV(r.Context(), hdr.Filename, data)
+	if err != nil {
+		var me *mlError
+		if errors.As(err, &me) {
+			switch me.Status {
+			case http.StatusRequestEntityTooLarge:
+				writeError(w, http.StatusRequestEntityTooLarge, "too_large", "file too large (max 5 MB)")
+				return
+			case http.StatusUnsupportedMediaType:
+				writeError(w, http.StatusUnsupportedMediaType, "unsupported_media",
+					"unsupported file type; use a PDF, DOCX or TXT file")
+				return
+			case http.StatusBadRequest, http.StatusUnprocessableEntity:
+				// The user's file, not our fault: scanned, encrypted or corrupt.
+				d.Logger.Info("cv not readable", "filename", hdr.Filename, "ml_status", me.Status)
+				writeError(w, http.StatusUnprocessableEntity, "unprocessable",
+					"could not read text from this file; try a text-based PDF or a DOCX")
+				return
+			}
+		}
+		d.Logger.Error("ml parse", "filename", hdr.Filename, "err", err)
+		writeError(w, http.StatusBadGateway, "upstream_error", "CV parsing failed")
+		return
+	}
+
+	// Only size caps here. A missing name or college is not an error: the
+	// extractor warns about it and the user fills it in on the facts form.
+	if msg := validateFactLimits(&parsed.Facts); msg != "" {
+		writeError(w, http.StatusUnprocessableEntity, "unprocessable",
+			"parsed CV exceeds limits: "+msg)
+		return
+	}
+	p, err := d.Store.CreateProfile(r.Context(), parsed.Facts)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, createProfileResponse{
+		Profile:       p,
+		ParseWarnings: parsed.Warnings,
+	})
 }
 
 // mlParseResponse mirrors ml-py's ParseResponse.
@@ -296,8 +358,16 @@ type mlParseResponse struct {
 	RawTextChars int                 `json:"raw_text_chars"`
 }
 
+// mlError is a non-200 answer from the ML service, kept typed so the handler
+// can turn the user's own mistakes (415, 422) into the right status.
+type mlError struct {
+	Status int
+	Body   string
+}
+
+func (e *mlError) Error() string { return fmt.Sprintf("ml /parse %d: %s", e.Status, e.Body) }
+
 // parseCV posts the upload to the ML service and returns its structured facts.
-// Errors are wrapped so the caller can log the upstream status and body.
 func (d Deps) parseCV(ctx context.Context, filename string, data []byte) (*mlParseResponse, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -325,7 +395,7 @@ func (d Deps) parseCV(ctx context.Context, filename string, data []byte) (*mlPar
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
-		return nil, fmt.Errorf("ml /parse %d: %s", res.StatusCode, body)
+		return nil, &mlError{Status: res.StatusCode, Body: string(body)}
 	}
 
 	var out mlParseResponse
@@ -487,4 +557,165 @@ func (d Deps) updateOutreach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, o)
+}
+
+// ---- matching ----
+
+type matchesBody struct {
+	Limit *int `json:"limit"`
+}
+
+func (d Deps) runMatching(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "profileId")
+	if !ok {
+		return
+	}
+
+	var b matchesBody
+	if r.ContentLength > 0 {
+		if !readJSON(w, r, &b) {
+			return
+		}
+	}
+	limit := 10
+	if b.Limit != nil {
+		if *b.Limit < 1 || *b.Limit > 50 {
+			writeError(w, http.StatusBadRequest, "bad_request", "limit must be between 1 and 50")
+			return
+		}
+		limit = *b.Limit
+	}
+
+	profile, err := d.Store.GetProfile(r.Context(), id)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	if profile.ConfirmedAt == nil {
+		writeError(w, http.StatusConflict, "conflict", "profile must be confirmed before matching")
+		return
+	}
+
+	// Profile embedding: compute once, cache in DB.
+	profileBlob := profile.Embedding
+	if len(profileBlob) == 0 {
+		if v, err := d.embed(r.Context(), profileText(profile.Facts)); err == nil {
+			profileBlob = matcher.EncodeVec(v)
+			if err := d.Store.UpdateProfileEmbedding(r.Context(), profile.PublicID, profileBlob); err != nil {
+				d.Logger.Warn("cache profile embedding", "id", profile.PublicID, "err", err)
+			}
+		} else {
+			d.Logger.Warn("embed profile", "id", profile.PublicID, "err", err)
+		}
+	}
+	profileEmbed := matcher.DecodeVec(profileBlob)
+
+	// Founder embeddings: same pattern, one per founder, cached.
+	rows, err := d.Store.ListFoundersWithStartup(r.Context())
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	founders := make([]matcher.FounderInput, 0, len(rows))
+	for _, row := range rows {
+		if len(row.Founder.Embedding) == 0 {
+			if v, err := d.embed(r.Context(), founderText(row.Founder, row.Startup)); err == nil {
+				row.Founder.Embedding = matcher.EncodeVec(v)
+				if err := d.Store.UpdateFounderEmbedding(r.Context(), row.Founder.ID, row.Founder.Embedding); err != nil {
+					d.Logger.Warn("cache founder embedding", "id", row.Founder.ID, "err", err)
+				}
+			} else {
+				d.Logger.Warn("embed founder", "id", row.Founder.ID, "err", err)
+			}
+		}
+		founders = append(founders, matcher.FounderInput{Founder: row.Founder, Startup: row.Startup})
+	}
+
+	results := matcher.Rank(profile.Facts, profileEmbed, founders, limit)
+
+	inputs := make([]store.MatchInput, 0, len(results))
+	for _, res := range results {
+		inputs = append(inputs, store.MatchInput{
+			FounderID: res.FounderID, Rank: res.Rank,
+			Score: res.Score, RuleScore: res.RuleScore, EmbedScore: res.EmbedScore,
+			Hooks: res.Hooks, Reason: res.Reason,
+		})
+	}
+	if err := d.Store.ReplaceMatches(r.Context(), id, inputs); err != nil {
+		d.fail(w, err)
+		return
+	}
+
+	items, err := d.Store.ListMatches(r.Context(), id)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (d Deps) listMatches(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "profileId")
+	if !ok {
+		return
+	}
+	items, err := d.Store.ListMatches(r.Context(), id)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// embed calls ML /embed and returns the vector.
+func (d Deps) embed(ctx context.Context, text string) ([]float32, error) {
+	body, err := json.Marshal(map[string]string{"text": text})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.MLURL+"/embed", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := d.HTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		return nil, fmt.Errorf("ml /embed %d: %s", res.StatusCode, b)
+	}
+	var out struct {
+		Embedding []float32 `json:"embedding"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		return nil, err
+	}
+	return out.Embedding, nil
+}
+
+func profileText(p models.ProfileFacts) string {
+	parts := []string{
+		p.Name, p.College, p.Degree, p.City,
+		strings.Join(p.Skills, ", "),
+		strings.Join(p.Companies, ", "),
+		strings.Join(p.Interests, ", "),
+		strings.Join(p.Positions, ", "),
+	}
+	for _, pr := range p.Projects {
+		parts = append(parts, pr.Name+" "+pr.Description)
+	}
+	return strings.Join(parts, " ")
+}
+
+func founderText(f models.Founder, s models.Startup) string {
+	return strings.Join([]string{
+		f.Name, f.Role, f.College, f.Bio,
+		strings.Join(f.PastCompanies, ", "),
+		strings.Join(f.Interests, ", "),
+		s.Name, s.OneLiner, s.Sector,
+		strings.Join(s.TechStack, ", "),
+	}, " ")
 }

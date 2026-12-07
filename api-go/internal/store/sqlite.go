@@ -20,6 +20,153 @@ var _ Store = (*SQL)(nil)
 
 type scanner interface{ Scan(dest ...any) error }
 
+type startupRaw struct {
+	s             models.Startup
+	tech, created string
+	year          sql.NullInt64
+}
+
+func (x *startupRaw) dest() []any {
+	s := &x.s
+	return []any{&s.ID, &s.Name, &s.Domain, &s.Sector, &s.Stage, &s.City, &s.OneLiner,
+		&s.WhyPicked, &x.tech, &x.year, &s.TeamSize, &s.CareersURL, &s.SourceURL, &x.created}
+}
+
+func (x *startupRaw) finish() (models.Startup, error) {
+	s := x.s
+	if err := db.ScanJSONCol(x.tech, &s.TechStack); err != nil {
+		return s, err
+	}
+	if s.TechStack == nil {
+		s.TechStack = []string{}
+	}
+	if x.year.Valid {
+		y := int(x.year.Int64)
+		s.FoundedYear = &y
+	}
+	s.CreatedAt = parseTime(x.created)
+	return s, nil
+}
+
+func (s *SQL) ListFoundersWithStartup(ctx context.Context) ([]FounderWithStartup, error) {
+	rows, err := s.db.QueryContext(ctx, qListFoundersWithStartup)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FounderWithStartup
+	for rows.Next() {
+		var fr founderRaw
+		var sr startupRaw
+		var emb []byte
+		dest := append(fr.dest(), sr.dest()...)
+		dest = append(dest, &emb)
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		f, err := fr.finish()
+		if err != nil {
+			return nil, err
+		}
+		f.Embedding = emb
+		st, err := sr.finish()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, FounderWithStartup{Founder: f, Startup: st})
+	}
+	return out, rows.Err()
+}
+
+func (s *SQL) UpdateFounderEmbedding(ctx context.Context, founderID int64, blob []byte) error {
+	return s.execOne(ctx, qUpdateFounderEmbedding, founderID, blob)
+}
+
+func (s *SQL) UpdateProfileEmbedding(ctx context.Context, profilePublicID string, blob []byte) error {
+	return s.execOne(ctx, qUpdateProfileEmbedding, profilePublicID, blob)
+}
+
+func (s *SQL) profileRowID(ctx context.Context, publicID string) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, qProfileRowID, publicID).Scan(&id)
+	return id, notFound(err)
+}
+
+func (s *SQL) ReplaceMatches(ctx context.Context, profilePublicID string, matches []MatchInput) error {
+	pid, err := s.profileRowID(ctx, profilePublicID)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, qDeleteMatchesForProfile, pid); err != nil {
+		return err
+	}
+	for _, m := range matches {
+		hooks, err := db.MarshalJSONCol(m.Hooks)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, qInsertMatch,
+			pid, m.FounderID, m.Rank, m.Score, m.RuleScore, m.EmbedScore,
+			hooks, m.Reason); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *SQL) ListMatches(ctx context.Context, profilePublicID string) ([]MatchDetail, error) {
+	rows, err := s.db.QueryContext(ctx, qListMatches, profilePublicID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MatchDetail{}
+	for rows.Next() {
+		var (
+			m       models.Match
+			hooks   string
+			created string
+			draftID sql.NullString
+			fr      founderRaw
+			sr      startupRaw
+		)
+		dest := []any{&m.PublicID, &m.Rank, &m.Score, &m.RuleScore, &m.EmbedScore,
+			&hooks, &m.Reason, &created, &draftID}
+		dest = append(dest, fr.dest()...)
+		dest = append(dest, sr.dest()...)
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		if err := db.ScanJSONCol(hooks, &m.Hooks); err != nil {
+			return nil, err
+		}
+		if m.Hooks == nil {
+			m.Hooks = []models.Hook{}
+		}
+		m.CreatedAt = parseTime(created)
+		f, err := fr.finish()
+		if err != nil {
+			return nil, err
+		}
+		st, err := sr.finish()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, MatchDetail{
+			Match:   m,
+			Founder: f,
+			Startup: st,
+			DraftID: draftID.String,
+		})
+	}
+	return out, rows.Err()
+}
+
 func parseTime(s string) time.Time {
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {

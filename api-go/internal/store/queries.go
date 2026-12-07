@@ -29,6 +29,33 @@ const qGetFounder = `SELECT ` + founderCols + `, ` + startupCols + `
 FROM founders f JOIN startups s ON s.id = f.startup_id
 WHERE f.id = ?1`
 
+const qListFoundersWithStartup = `SELECT ` + founderCols + `, ` + startupCols + `, f.embedding
+FROM founders f JOIN startups s ON s.id = f.startup_id
+ORDER BY f.id`
+
+const qUpdateFounderEmbedding = `UPDATE founders SET embedding = ?2 WHERE id = ?1`
+
+const qUpdateProfileEmbedding = `UPDATE profiles
+SET embedding = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE public_id = ?1`
+
+const qProfileRowID = `SELECT id FROM profiles WHERE public_id = ?1`
+
+const qDeleteMatchesForProfile = `DELETE FROM matches WHERE profile_id = ?1`
+
+const qInsertMatch = `INSERT INTO matches(profile_id, founder_id, rank, score, rule_score,
+embed_score, hooks, reason) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)`
+
+const qListMatches = `SELECT m.public_id, m.rank, m.score, m.rule_score, m.embed_score,
+m.hooks, m.reason, m.created_at, d.public_id,
+` + founderCols + `, ` + startupCols + `
+FROM matches m
+JOIN profiles p  ON p.id = m.profile_id
+JOIN founders f  ON f.id = m.founder_id
+JOIN startups s  ON s.id = f.startup_id
+LEFT JOIN drafts d ON d.match_id = m.id
+WHERE p.public_id = ?1
+ORDER BY m.rank`
+
 const qCountStartups = `SELECT COUNT(*) FROM startups`
 const qCountFounders = `SELECT COUNT(*) FROM founders`
 const qCountSources = `SELECT COUNT(*) FROM sources`
