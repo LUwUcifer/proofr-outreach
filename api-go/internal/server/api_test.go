@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luwucifer/proofr-outreach/api-go/internal/drafter"
+	"github.com/luwucifer/proofr-outreach/api-go/internal/validator"
 	_ "modernc.org/sqlite"
 
 	"github.com/luwucifer/proofr-outreach/api-go/internal/db"
@@ -75,6 +77,134 @@ func wantCode(t *testing.T, rec *httptest.ResponseRecorder, code int) {
 	t.Helper()
 	if rec.Code != code {
 		t.Fatalf("status = %d, want %d; body: %s", rec.Code, code, rec.Body)
+	}
+}
+
+func TestGeneratedTemplateIsClean(t *testing.T) {
+	// The template generator and the validator must stay in sync: any new
+	// sentence the generator emits must not trip the validator on ordinary
+	// prose. This test builds the actual template from realistic inputs and
+	// requires a clean validator report.
+	profile := models.ProfileFacts{
+		Name: "Aditi Rao", College: "IIT Bombay", City: "Bengaluru",
+		Companies: []string{"Stripe"}, Skills: []string{"Go", "Python"},
+		Interests: []string{"distributed systems"},
+	}
+	founder := models.Founder{
+		Name: "Rohan Mehta", College: "IIT Bombay", City: "Bengaluru",
+		PastCompanies: []string{"Stripe"}, Interests: []string{"Go"},
+	}
+	startup := models.Startup{Name: "Northlight AI"}
+	hooks := []models.Hook{
+		{Kind: "college", FounderFact: "IIT Bombay", Label: "Both studied at IIT Bombay"},
+		{Kind: "employer", FounderFact: "Stripe", Label: "Both worked at Stripe"},
+		{Kind: "skills", FounderFact: "Go, Python", Label: "Both know Go, Python"},
+		{Kind: "city", FounderFact: "Bengaluru", Label: "Both based in Bengaluru"},
+	}
+
+	d := drafter.Generate(profile, founder, startup, hooks)
+	whitelist := buildWhitelist(profile, founder, startup, hooks)
+	report := validator.Validate(d.Body, whitelist)
+	if !report.OK {
+		t.Fatalf("generated template has unverified claims: %+v\n\nbody:\n%s", report.Issues, d.Body)
+	}
+}
+
+func TestDraftLifecycle(t *testing.T) {
+	mlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/draft" {
+			http.Error(w, "disabled", http.StatusServiceUnavailable)
+			return
+		}
+		vec := make([]float32, 384)
+		vec[0] = 1
+		_ = json.NewEncoder(w).Encode(map[string]any{"embedding": vec, "dim": 384, "backend": "fallback"})
+	}))
+	defer mlSrv.Close()
+
+	ctx := context.Background()
+	database, err := db.Open(ctx, db.DriverName, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	_ = db.Migrate(ctx, database)
+	st := store.NewSQL(database)
+
+	_, _ = database.Exec(`INSERT INTO startups(id, name, domain, one_liner) VALUES (1,'Acme','acme.com','Builds tools')`)
+	_, _ = database.Exec(`INSERT INTO founders(id, startup_id, name, college, city, past_companies, interests)
+		VALUES (1,1,'Ravi','IIT Bombay','Bengaluru','["Stripe"]','["Go","Python"]')`)
+
+	p, _ := st.CreateProfile(ctx, models.ProfileFacts{
+		Name: "Aditi", College: "IIT Bombay", City: "Bengaluru",
+		Companies: []string{"Stripe"}, Skills: []string{"Go", "Python"},
+	})
+	_, _ = st.ConfirmProfile(ctx, p.PublicID)
+
+	api := New(Deps{
+		DB: database, Store: st, MLURL: mlSrv.URL,
+		AllowedOrigin: "http://localhost:3000",
+		SMTPHost:      "127.0.0.1", SMTPPort: "1",
+		FromAddress: "demo@proofr.local", TestRecipient: "you@example.com",
+		MailpitUIURL: "http://localhost:8025",
+		EnableOllama: false,
+		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	ts := httptest.NewServer(api)
+	defer ts.Close()
+
+	// Match.
+	req, _ := http.NewRequest("POST", ts.URL+"/api/v1/profiles/"+p.PublicID+"/matches", nil)
+	res, _ := http.DefaultClient.Do(req)
+	defer res.Body.Close()
+	var matched struct {
+		Items []store.MatchDetail `json:"items"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&matched)
+	if len(matched.Items) == 0 {
+		t.Fatal("no matches")
+	}
+	matchID := matched.Items[0].PublicID // was .ID (int64)
+
+	// Draft.
+	req, _ = http.NewRequest("POST", ts.URL+"/api/v1/matches/"+matchID+"/draft", nil)
+	res, _ = http.DefaultClient.Do(req)
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(res.Body)
+		t.Fatalf("draft status %d: %s", res.StatusCode, body)
+	}
+	var draft store.DraftDetail
+	_ = json.NewDecoder(res.Body).Decode(&draft)
+
+	if draft.Generator != "template" {
+		t.Fatalf("generator: %q", draft.Generator)
+	}
+	if draft.FallbackReason == nil {
+		t.Fatalf("expected fallback_reason for disabled Ollama")
+	}
+	if !draft.ValidatorReport.OK {
+		t.Fatalf("template should be clean: %+v", draft.ValidatorReport.Issues)
+	}
+
+	// User adds a hallucinated company.
+	req, _ = http.NewRequest("PUT", ts.URL+"/api/v1/drafts/"+draft.PublicID, // was .ID
+		strings.NewReader(`{"edited_body":"We both worked at Google."}`))
+	req.Header.Set("Content-Type", "application/json")
+	res, _ = http.DefaultClient.Do(req)
+	defer res.Body.Close()
+	var edited store.DraftDetail
+	_ = json.NewDecoder(res.Body).Decode(&edited)
+	if edited.ValidatorReport.OK {
+		t.Fatalf("expected validator error for Google, got clean report")
+	}
+
+	// Test-send with errors → 409.
+	req, _ = http.NewRequest("POST", ts.URL+"/api/v1/drafts/"+draft.PublicID+"/test-send", nil) // was .ID
+	res, _ = http.DefaultClient.Do(req)
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("want 409 for validator errors, got %d", res.StatusCode)
 	}
 }
 

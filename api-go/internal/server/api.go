@@ -13,9 +13,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/luwucifer/proofr-outreach/api-go/internal/drafter"
 	"github.com/luwucifer/proofr-outreach/api-go/internal/matcher"
 	"github.com/luwucifer/proofr-outreach/api-go/internal/models"
+	"github.com/luwucifer/proofr-outreach/api-go/internal/sender"
 	"github.com/luwucifer/proofr-outreach/api-go/internal/store"
+	"github.com/luwucifer/proofr-outreach/api-go/internal/validator"
 )
 
 const (
@@ -49,6 +52,11 @@ func (d Deps) routes(mux *http.ServeMux) {
 
 	mux.HandleFunc("POST /api/v1/profiles/{profileId}/matches", d.runMatching)
 	mux.HandleFunc("GET /api/v1/profiles/{profileId}/matches", d.listMatches)
+
+	mux.HandleFunc("POST /api/v1/matches/{matchId}/draft", d.createDraft)
+	mux.HandleFunc("GET /api/v1/matches/{matchId}/draft", d.getDraft)
+	mux.HandleFunc("PUT /api/v1/drafts/{draftId}", d.updateDraft)
+	mux.HandleFunc("POST /api/v1/drafts/{draftId}/test-send", d.testSend)
 }
 
 // ---- helpers ----
@@ -718,4 +726,289 @@ func founderText(f models.Founder, s models.Startup) string {
 		s.Name, s.OneLiner, s.Sector,
 		strings.Join(s.TechStack, ", "),
 	}, " ")
+}
+
+// ---- drafts ----
+
+// buildWhitelist returns every string the validator may legitimately match
+// against: hooks, profile facts, founder facts, startup facts.
+func buildWhitelist(profile models.ProfileFacts, founder models.Founder, startup models.Startup, hooks []models.Hook) []string {
+	var w []string
+	for _, h := range hooks {
+		w = append(w, h.Label, h.UserFact, h.FounderFact)
+	}
+	w = append(w, profile.Name, profile.College, profile.Degree, profile.City)
+	w = append(w, profile.Skills...)
+	w = append(w, profile.Companies...)
+	w = append(w, profile.Interests...)
+	w = append(w, profile.Positions...)
+	w = append(w, founder.Name, founder.College, founder.City)
+	w = append(w, founder.PastCompanies...)
+	w = append(w, founder.Interests...)
+	w = append(w, startup.Name, startup.City, startup.Sector, startup.OneLiner)
+	w = append(w, startup.TechStack...)
+
+	// Add individual name tokens so greetings like "Hi Rohan" validate:
+	// the template writes firstWord(founder.Name), not the full name, so
+	// "Rohan" alone must be in the whitelist or the greeting trips the
+	// validator on every clean draft. Skip 1-2 char tokens to avoid
+	// "AI" or "R." becoming whitelisted phrases.
+	for _, name := range []string{profile.Name, founder.Name} {
+		for _, part := range strings.Fields(name) {
+			if len(part) >= 3 {
+				w = append(w, part)
+			}
+		}
+	}
+	return w
+}
+func (d Deps) createDraft(w http.ResponseWriter, r *http.Request) {
+	matchID, ok := pathID(w, r, "matchId")
+	if !ok {
+		return
+	}
+	force := r.URL.Query().Get("force") == "true"
+
+	match, err := d.Store.GetMatchByPublicID(r.Context(), matchID)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+
+	// If a draft already exists with user edits, refuse unless force.
+	if match.DraftID != "" && !force {
+		if existing, err := d.Store.GetDraftByPublicID(r.Context(), match.DraftID); err == nil {
+			if existing.EditedBody != "" {
+				writeError(w, http.StatusConflict, "conflict",
+					"draft has user edits; pass force=true to regenerate")
+				return
+			}
+		}
+	}
+
+	// Load profile for user facts.
+	profile, err := d.Store.GetProfile(r.Context(), match.Match.PublicID)
+	_ = profile // match doesn't carry profile; loaded via profile_id below
+	// Actually the profile is fetched from match.ProfileID — but MatchDetail
+	// doesn't expose profile_id publicly. The store returns it as a string
+	// in MatchDetail.Match.ProfileID via the JSON response in ListMatches;
+	// in the DB-level Match struct, ProfileID is int64.
+	// Simpler: fetch the profile through the match's profile public id.
+	// For the write path, we don't have it publicly — get it from the store:
+	profileDetail, err := d.Store.GetProfileByMatchPublicID(r.Context(), match.Match.PublicID)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+
+	tpl := drafter.Generate(profileDetail.Facts, match.Founder, match.Startup, match.Hooks)
+
+	body := tpl.Body
+	generator := models.GeneratorTemplate
+	var fallbackReason *string
+
+	// Optional LLM rewrite.
+	if d.EnableOllama {
+		if rewritten, err := d.mlDraft(r.Context(), tpl.Subject, tpl.Body,
+			match.Hooks, profileDetail.Facts, match.Founder, match.Startup); err == nil {
+			body = rewritten
+			generator = models.GeneratorLLM
+		} else {
+			reason := "ollama unavailable: " + err.Error()
+			fallbackReason = &reason
+			d.Logger.Warn("llm draft fallback", "match", matchID, "err", err)
+		}
+	} else {
+		reason := "ENABLE_OLLAMA is false"
+		fallbackReason = &reason
+	}
+
+	// Validate the final body.
+	whitelist := buildWhitelist(profileDetail.Facts, match.Founder, match.Startup, match.Hooks)
+	report := validator.Validate(body, whitelist)
+
+	draft, err := d.Store.UpsertDraftForMatch(r.Context(), matchID, tpl.Subject, body, generator, fallbackReason, report)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, draft)
+}
+
+func (d Deps) getDraft(w http.ResponseWriter, r *http.Request) {
+	matchID, ok := pathID(w, r, "matchId")
+	if !ok {
+		return
+	}
+	draft, err := d.Store.GetDraftByMatchPublicID(r.Context(), matchID)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, draft)
+}
+
+type draftPutBody struct {
+	Subject    *string `json:"subject"`
+	EditedBody string  `json:"edited_body"`
+}
+
+func (d Deps) updateDraft(w http.ResponseWriter, r *http.Request) {
+	draftID, ok := pathID(w, r, "draftId")
+	if !ok {
+		return
+	}
+	var b draftPutBody
+	if !readJSON(w, r, &b) {
+		return
+	}
+	if len(b.EditedBody) > 5000 {
+		writeError(w, http.StatusBadRequest, "bad_request", "edited_body too long (max 5000)")
+		return
+	}
+	if b.Subject != nil && len(*b.Subject) > 200 {
+		writeError(w, http.StatusBadRequest, "bad_request", "subject too long (max 200)")
+		return
+	}
+
+	existing, err := d.Store.GetDraftByPublicID(r.Context(), draftID)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+
+	// Rebuild the whitelist: draft edits need the same context as generation.
+	match, err := d.Store.GetMatchByPublicID(r.Context(), existing.MatchID)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	profile, err := d.Store.GetProfileByMatchPublicID(r.Context(), match.Match.PublicID)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+
+	subject := existing.Subject
+	if b.Subject != nil {
+		subject = *b.Subject
+	}
+	bodyToCheck := b.EditedBody
+	if bodyToCheck == "" {
+		bodyToCheck = existing.Body
+	}
+	whitelist := buildWhitelist(profile.Facts, match.Founder, match.Startup, match.Hooks)
+	report := validator.Validate(bodyToCheck, whitelist)
+
+	updated, err := d.Store.UpdateDraftEdits(r.Context(), draftID, subject, b.EditedBody, report)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (d Deps) testSend(w http.ResponseWriter, r *http.Request) {
+	draftID, ok := pathID(w, r, "draftId")
+	if !ok {
+		return
+	}
+	if d.TestRecipient == "" {
+		writeError(w, http.StatusConflict, "conflict", "TEST_RECIPIENT is not configured")
+		return
+	}
+
+	draft, err := d.Store.GetDraftByPublicID(r.Context(), draftID)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	if !draft.ValidatorReport.OK {
+		writeError(w, http.StatusConflict, "conflict",
+			"draft has validator errors; fix them before sending")
+		return
+	}
+
+	match, err := d.Store.GetMatchByPublicID(r.Context(), draft.MatchID)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	// Safety check: if the founder's stored email equals the test recipient,
+	// refuse. This should never happen with the current config but is a
+	// belt-and-suspenders guard against accidental overrides.
+	if match.Founder.Email != "" && strings.EqualFold(match.Founder.Email, d.TestRecipient) {
+		writeError(w, http.StatusInternalServerError, "internal",
+			"safety: test recipient matches founder email; refusing to send")
+		return
+	}
+
+	body := draft.EditedBody
+	if body == "" {
+		body = draft.Body
+	}
+	err = sender.Send(d.SMTPHost, d.SMTPPort, sender.Message{
+		To:      d.TestRecipient,
+		From:    d.FromAddress,
+		Subject: draft.Subject,
+		Body:    body,
+	})
+	if err != nil {
+		d.Logger.Error("smtp send", "err", err)
+		writeError(w, http.StatusBadGateway, "upstream_error", "could not send via SMTP")
+		return
+	}
+
+	outreach, err := d.Store.MarkTestSent(r.Context(), draftID)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sent_to":     d.TestRecipient,
+		"mailpit_url": d.MailpitUIURL,
+		"outreach":    outreach,
+	})
+}
+
+// mlDraft posts the template to ML's /draft endpoint for optional rewrite.
+func (d Deps) mlDraft(ctx context.Context, subject, body string, hooks []models.Hook,
+	profile models.ProfileFacts, founder models.Founder, startup models.Startup) (string, error) {
+	payload := map[string]any{
+		"template": body,
+		"subject":  subject,
+		"hooks":    hooks,
+		"profile":  profile,
+		"founder":  founder,
+		"startup":  startup,
+	}
+	buf, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.MLURL+"/draft", bytes.NewReader(buf))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := d.HTTPClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 2048))
+		return "", fmt.Errorf("ml /draft %d: %s", res.StatusCode, b)
+	}
+	var out struct {
+		Body string `json:"body"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(out.Body) == "" {
+		return "", fmt.Errorf("ml /draft returned empty body")
+	}
+	return out.Body, nil
 }

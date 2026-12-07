@@ -17,7 +17,11 @@ type Config struct {
 	AllowedOrigin string
 	SMTPHost      string
 	SMTPPort      string
+	FromAddress   string
 	TestRecipient string
+	MailpitUIURL  string
+	EnableOllama  bool
+	OllamaURL     string
 	ShutdownGrace time.Duration
 }
 
@@ -30,11 +34,15 @@ func Load() (Config, error) {
 		AllowedOrigin: get("ALLOWED_ORIGIN", "http://localhost:3000"),
 		SMTPHost:      get("SMTP_HOST", "localhost"),
 		SMTPPort:      get("SMTP_PORT", "1025"),
-		TestRecipient: get("TEST_RECIPIENT", ""),
+		TestRecipient: get("TEST_RECIPIENT", ""), // ← this line was missing
 		ShutdownGrace: 10 * time.Second,
+
+		FromAddress:  get("FROM_ADDRESS", "demo@proofr.local"),
+		MailpitUIURL: get("MAILPIT_UI_URL", "http://localhost:8025"),
+		EnableOllama: strings.EqualFold(os.Getenv("ENABLE_OLLAMA"), "true"),
+		OllamaURL:    get("OLLAMA_URL", "http://localhost:11434"),
 	}
-	// Safety: the assignment forbids emailing real founders. Refuse to start
-	// if someone tries to turn real sending on.
+	// Safety: the assignment forbids emailing real founders.
 	if strings.EqualFold(os.Getenv("ALLOW_REAL_SEND"), "true") {
 		return c, errors.New("config: ALLOW_REAL_SEND=true is not permitted in this project")
 	}
@@ -43,6 +51,9 @@ func Load() (Config, error) {
 	}
 	if c.AllowedOrigin == "*" {
 		return c, errors.New("config: ALLOWED_ORIGIN must be a specific origin, not *")
+	}
+	if c.TestRecipient == "" {
+		return c, errors.New("config: TEST_RECIPIENT must be set")
 	}
 	return c, nil
 }

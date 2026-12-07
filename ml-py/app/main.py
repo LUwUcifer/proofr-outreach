@@ -90,3 +90,36 @@ def parse(file: Annotated[UploadFile, File()]) -> ParseResponse:
 def embed_endpoint(req: EmbedRequest) -> EmbedResponse:
     vec, backend = embed(req.text)
     return EmbedResponse(embedding=vec, dim=len(vec), backend=backend)
+
+# After the existing imports:
+from app.draft import RewriteError, rewrite
+
+
+# Add to the models section:
+class DraftRequest(BaseModel):
+    template: str
+    subject: str
+    hooks: list[dict] = []
+    profile: dict = {}
+    founder: dict = {}
+    startup: dict = {}
+
+
+class DraftResponse(BaseModel):
+    body: str
+    model: str
+
+
+# Add to the endpoints section:
+@app.post("/draft", response_model=DraftResponse)
+async def draft_endpoint(req: DraftRequest) -> DraftResponse:
+    if not req.template.strip():
+        raise HTTPException(status_code=400, detail="template is required")
+    try:
+        out = await rewrite(
+            req.template, req.subject, req.hooks,
+            req.profile, req.founder, req.startup,
+        )
+    except RewriteError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    return DraftResponse(**out)

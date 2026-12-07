@@ -9,18 +9,23 @@ services:
       DB_PATH: "/app/data/outreach.db"
       ML_URL: "http://ml:8000"
       ALLOWED_ORIGIN: "${ALLOWED_ORIGIN:-http://localhost:3000}"
+      # Safety: config.Load() refuses to start if ALLOW_REAL_SEND=true.
+      ALLOW_REAL_SEND: "false"
+      # SMTP (Mailpit). test-send always delivers to TEST_RECIPIENT.
       SMTP_HOST: "mailpit"
       SMTP_PORT: "1025"
+      FROM_ADDRESS: "demo@proofr.local"
       TEST_RECIPIENT: "${TEST_RECIPIENT:-demo@example.com}"
-      ALLOW_REAL_SEND: "false"
+      MAILPIT_UI_URL: "http://localhost:8025"
+      # Optional LLM rewrite of drafts. Off by default: frugal, deterministic.
+      ENABLE_OLLAMA: "${ENABLE_OLLAMA:-false}"
+      OLLAMA_URL: "${OLLAMA_URL:-http://host.docker.internal:11434}"
     ports:
-      # Phase 7: replace with a reverse proxy (HTTPS) or publish on the VM's
-      # public interface — keep 127.0.0.1 in dev so the API is not exposed to
-      # the LAN by accident.
+      # Dev: loopback only. Phase 7: reverse proxy or public interface on VM.
       - "127.0.0.1:8080:8080"
     volumes:
-      - dbdata:/app/data                          # SQLite file lives here
-      - ./data/seed:/app/data/seed:ro             # seed CSVs, read-only
+      - dbdata:/app/data                       # SQLite file lives here
+      - ./data/seed:/app/data/seed:ro          # seed CSVs, read-only
     depends_on:
       ml:
         condition: service_healthy
@@ -40,8 +45,8 @@ services:
       ENABLE_OLLAMA: "${ENABLE_OLLAMA:-false}"
       OLLAMA_URL: "${OLLAMA_URL:-http://host.docker.internal:11434}"
     ports:
-      # Dev-only: exposes ML on the host for debugging. Drop this mapping in
-      # production (Phase 7) — the api reaches ml over the Compose network.
+      # Dev-only: reach /parse and /embed directly for debugging.
+      # Drop this mapping in production; the api reaches ml over the network.
       - "127.0.0.1:8000:8000"
     healthcheck:
       test:
@@ -57,10 +62,10 @@ services:
   mailpit:
     image: axllent/mailpit:v1.21
     ports:
-      # Phase 7: put basic auth on the UI (MP_UI_AUTH=user:pass) and keep the
+      # Dev: loopback only. Phase 7: put basic auth on the UI and keep the
       # bind local to the VM; Mailpit is a dev tool, not a public service.
       - "127.0.0.1:1025:1025"   # SMTP
-      - "127.0.0.1:8025:8025"   # UI
+      - "127.0.0.1:8025:8025"   # Web UI
     environment:
       MP_SMTP_AUTH_ACCEPT_ANY: "1"
       MP_SMTP_AUTH_ALLOW_INSECURE: "1"

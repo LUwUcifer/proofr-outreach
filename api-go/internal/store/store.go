@@ -21,6 +21,12 @@ var (
 	ErrBadCursor = errors.New("store: bad cursor")
 )
 
+type DraftDetail struct {
+	models.Draft
+	OutreachID string `json:"outreach_id,omitempty"`
+	MatchID    string `json:"match_id"`
+}
+
 type Store interface {
 	ListStartups(ctx context.Context, f StartupFilter) (items []models.Startup, nextCursor string, err error)
 	GetStartup(ctx context.Context, id int64) (StartupDetail, error)
@@ -43,6 +49,14 @@ type Store interface {
 	UpdateProfileEmbedding(ctx context.Context, profilePublicID string, blob []byte) error
 	ReplaceMatches(ctx context.Context, profilePublicID string, matches []MatchInput) error
 	ListMatches(ctx context.Context, profilePublicID string) ([]MatchDetail, error)
+
+	GetMatchByPublicID(ctx context.Context, publicID string) (MatchDetail, error)
+	GetDraftByMatchPublicID(ctx context.Context, matchPublicID string) (DraftDetail, error)
+	GetDraftByPublicID(ctx context.Context, draftPublicID string) (DraftDetail, error)
+	UpsertDraftForMatch(ctx context.Context, matchPublicID, subject, body string, generator string, fallbackReason *string, report models.ValidatorReport) (DraftDetail, error)
+	UpdateDraftEdits(ctx context.Context, draftPublicID, subject, editedBody string, report models.ValidatorReport) (DraftDetail, error)
+	MarkTestSent(ctx context.Context, draftPublicID string) (OutreachDetail, error)
+	GetProfileByMatchPublicID(ctx context.Context, matchPublicID string) (models.Profile, error)
 }
 
 type StartupFilter struct {

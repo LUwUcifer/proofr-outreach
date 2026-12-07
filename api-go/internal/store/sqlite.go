@@ -635,3 +635,189 @@ func (s *SQL) UpdateOutreach(ctx context.Context, publicID string, status *strin
 	}
 	return s.GetOutreach(ctx, publicID)
 }
+
+func scanMatchDetail(r scanner) (MatchDetail, error) {
+	var (
+		m       models.Match
+		hooks   string
+		created string
+		draftID sql.NullString
+		fr      founderRaw
+		sr      startupRaw
+	)
+	dest := []any{&m.PublicID, &m.Rank, &m.Score, &m.RuleScore, &m.EmbedScore,
+		&hooks, &m.Reason, &created, &draftID}
+	dest = append(dest, fr.dest()...)
+	dest = append(dest, sr.dest()...)
+	if err := r.Scan(dest...); err != nil {
+		return MatchDetail{}, err
+	}
+	if err := db.ScanJSONCol(hooks, &m.Hooks); err != nil {
+		return MatchDetail{}, err
+	}
+	if m.Hooks == nil {
+		m.Hooks = []models.Hook{}
+	}
+	m.CreatedAt = parseTime(created)
+	f, err := fr.finish()
+	if err != nil {
+		return MatchDetail{}, err
+	}
+	st, err := sr.finish()
+	if err != nil {
+		return MatchDetail{}, err
+	}
+	return MatchDetail{Match: m, Founder: f, Startup: st, DraftID: draftID.String}, nil
+}
+
+func (s *SQL) GetMatchByPublicID(ctx context.Context, publicID string) (MatchDetail, error) {
+	row := s.db.QueryRowContext(ctx, qGetMatchByPublicID, publicID)
+	d, err := scanMatchDetail(row)
+	return d, notFound(err)
+}
+
+func scanDraftDetail(r scanner) (DraftDetail, error) {
+	var (
+		d          models.Draft
+		fallback   sql.NullString
+		report     string
+		outreachID sql.NullString
+		created    string
+		updated    string
+		matchID    string
+	)
+	if err := r.Scan(&d.PublicID, &matchID, &d.Subject, &d.Body, &d.EditedBody,
+		&d.Generator, &fallback, &report, &outreachID, &created, &updated); err != nil {
+		return DraftDetail{}, err
+	}
+	if fallback.Valid {
+		s := fallback.String
+		d.FallbackReason = &s
+	}
+	if err := db.ScanJSONCol(report, &d.ValidatorReport); err != nil {
+		return DraftDetail{}, err
+	}
+	d.CreatedAt = parseTime(created)
+	d.UpdatedAt = parseTime(updated)
+	return DraftDetail{Draft: d, OutreachID: outreachID.String, MatchID: matchID}, nil
+}
+
+func (s *SQL) GetDraftByMatchPublicID(ctx context.Context, matchPublicID string) (DraftDetail, error) {
+	d, err := scanDraftDetail(s.db.QueryRowContext(ctx, qDraftByMatch, matchPublicID))
+	return d, notFound(err)
+}
+
+func (s *SQL) GetDraftByPublicID(ctx context.Context, draftPublicID string) (DraftDetail, error) {
+	d, err := scanDraftDetail(s.db.QueryRowContext(ctx, qDraftByID, draftPublicID))
+	return d, notFound(err)
+}
+
+func (s *SQL) UpsertDraftForMatch(ctx context.Context, matchPublicID, subject, body string,
+	generator string, fallbackReason *string, report models.ValidatorReport) (DraftDetail, error) {
+	reportJSON, err := db.MarshalJSONCol(report)
+	if err != nil {
+		return DraftDetail{}, err
+	}
+	var fallback any
+	if fallbackReason != nil {
+		fallback = *fallbackReason
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return DraftDetail{}, err
+	}
+	defer tx.Rollback()
+
+	var matchRowID int64
+	if err := tx.QueryRowContext(ctx, qDraftMatchID, matchPublicID).Scan(&matchRowID); err != nil {
+		return DraftDetail{}, notFound(err)
+	}
+
+	// Try UPDATE first, then INSERT if 0 rows affected.
+	res, err := tx.ExecContext(ctx, `UPDATE drafts
+		SET subject = ?2, body = ?3, generator = ?4, fallback_reason = ?5, validator_report = ?6,
+		    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+		WHERE match_id = ?1`,
+		matchRowID, subject, body, generator, fallback, reportJSON)
+	if err != nil {
+		return DraftDetail{}, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO drafts(match_id, subject, body, generator,
+			fallback_reason, validator_report)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+			matchRowID, subject, body, generator, fallback, reportJSON); err != nil {
+			return DraftDetail{}, err
+		}
+	}
+
+	// Ensure an outreach row exists.
+	var draftRowID int64
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM drafts WHERE match_id = ?1`, matchRowID).Scan(&draftRowID); err != nil {
+		return DraftDetail{}, err
+	}
+	var outreachRowID int64
+	err = tx.QueryRowContext(ctx, qOutreachForDraft, draftRowID).Scan(&outreachRowID)
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, err := tx.ExecContext(ctx, qCreateOutreachForDraft, draftRowID); err != nil {
+			return DraftDetail{}, err
+		}
+	} else if err != nil {
+		return DraftDetail{}, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return DraftDetail{}, err
+	}
+	return s.GetDraftByMatchPublicID(ctx, matchPublicID)
+}
+
+func (s *SQL) UpdateDraftEdits(ctx context.Context, draftPublicID, subject, editedBody string, report models.ValidatorReport) (DraftDetail, error) {
+	reportJSON, err := db.MarshalJSONCol(report)
+	if err != nil {
+		return DraftDetail{}, err
+	}
+	if err := s.execOne(ctx, qUpsertDraftEdits, draftPublicID, subject, editedBody, reportJSON); err != nil {
+		return DraftDetail{}, err
+	}
+	return s.GetDraftByPublicID(ctx, draftPublicID)
+}
+
+func (s *SQL) MarkTestSent(ctx context.Context, draftPublicID string) (OutreachDetail, error) {
+	var draftRowID int64
+	if err := s.db.QueryRowContext(ctx, qDraftRowID, draftPublicID).Scan(&draftRowID); err != nil {
+		return OutreachDetail{}, notFound(err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return OutreachDetail{}, err
+	}
+	defer tx.Rollback()
+
+	var outreachRowID int64
+	if err := tx.QueryRowContext(ctx, qOutreachForDraft, draftRowID).Scan(&outreachRowID); err != nil {
+		return OutreachDetail{}, notFound(err)
+	}
+	if _, err := tx.ExecContext(ctx, qSetOutreachStatus, draftRowID, models.StatusTestSent); err != nil {
+		return OutreachDetail{}, err
+	}
+	if _, err := tx.ExecContext(ctx, qAppendOutreachEvent, outreachRowID, models.StatusTestSent, "test send via Mailpit"); err != nil {
+		return OutreachDetail{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return OutreachDetail{}, err
+	}
+
+	var outreachPublicID string
+	if err := s.db.QueryRowContext(ctx, `SELECT public_id FROM outreach WHERE id = ?1`, outreachRowID).Scan(&outreachPublicID); err != nil {
+		return OutreachDetail{}, err
+	}
+	return s.GetOutreach(ctx, outreachPublicID)
+}
+
+func (s *SQL) GetProfileByMatchPublicID(ctx context.Context, matchPublicID string) (models.Profile, error) {
+	p, err := scanProfile(s.db.QueryRowContext(ctx, qProfileByMatch, matchPublicID))
+	return p, notFound(err)
+}

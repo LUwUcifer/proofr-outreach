@@ -48,6 +48,19 @@ func run(log *slog.Logger) error {
 	}
 	log.Info("database ready", "path", cfg.DBPath)
 
+	log.Info("smtp",
+		"host", cfg.SMTPHost,
+		"port", cfg.SMTPPort,
+		"from", cfg.FromAddress,
+		"test_recipient", cfg.TestRecipient,
+		"mailpit_ui", cfg.MailpitUIURL,
+	)
+	if cfg.EnableOllama {
+		log.Info("ollama enabled", "url", cfg.OllamaURL)
+	} else {
+		log.Info("ollama disabled; drafts will use the template generator")
+	}
+
 	srv := &http.Server{
 		Addr: cfg.Addr,
 		Handler: server.New(server.Deps{
@@ -56,10 +69,17 @@ func run(log *slog.Logger) error {
 			MLURL:         cfg.MLURL,
 			AllowedOrigin: cfg.AllowedOrigin,
 			Logger:        log,
+
+			SMTPHost:      cfg.SMTPHost,
+			SMTPPort:      cfg.SMTPPort,
+			FromAddress:   cfg.FromAddress,
+			TestRecipient: cfg.TestRecipient,
+			MailpitUIURL:  cfg.MailpitUIURL,
+			EnableOllama:  cfg.EnableOllama,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second, // CV uploads
-		WriteTimeout:      60 * time.Second,
+		WriteTimeout:      60 * time.Second, // ML /parse and /draft, plus SMTP
 		IdleTimeout:       120 * time.Second,
 	}
 

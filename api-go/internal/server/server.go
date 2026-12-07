@@ -23,6 +23,13 @@ type Deps struct {
 	AllowedOrigin string
 	HTTPClient    *http.Client
 	Logger        *slog.Logger
+
+	SMTPHost      string
+	SMTPPort      string
+	FromAddress   string
+	TestRecipient string
+	MailpitUIURL  string
+	EnableOllama  bool
 }
 
 // New returns the root handler with middleware applied.

@@ -11,6 +11,55 @@ const founderCols = `f.id, f.startup_id, f.name, f.role, f.college, f.past_compa
 const startupCols = `s.id, s.name, s.domain, s.sector, s.stage, s.city, s.one_liner, s.why_picked,
 	s.tech_stack, s.founded_year, s.team_size, s.careers_url, s.source_url, s.created_at`
 
+const qProfileByMatch = `SELECT p.public_id, p.facts, p.confirmed_at, p.created_at, p.updated_at
+FROM profiles p JOIN matches m ON m.profile_id = p.id WHERE m.public_id = ?1`
+
+const qGetMatchByPublicID = `SELECT m.public_id, m.rank, m.score, m.rule_score, m.embed_score,
+m.hooks, m.reason, m.created_at, d.public_id,
+` + founderCols + `, ` + startupCols + `
+FROM matches m
+JOIN profiles p  ON p.id = m.profile_id
+JOIN founders f  ON f.id = m.founder_id
+JOIN startups s  ON s.id = f.startup_id
+LEFT JOIN drafts d ON d.match_id = m.id
+WHERE m.public_id = ?1`
+
+const qDraftByMatch = `SELECT d.public_id, m.public_id, d.subject, d.body, d.edited_body,
+d.generator, d.fallback_reason, d.validator_report, o.public_id, d.created_at, d.updated_at
+FROM drafts d
+JOIN matches m ON m.id = d.match_id
+LEFT JOIN outreach o ON o.draft_id = d.id
+WHERE m.public_id = ?1`
+
+const qDraftByID = `SELECT d.public_id, m.public_id, d.subject, d.body, d.edited_body,
+d.generator, d.fallback_reason, d.validator_report, o.public_id, d.created_at, d.updated_at
+FROM drafts d
+JOIN matches m ON m.id = d.match_id
+LEFT JOIN outreach o ON o.draft_id = d.id
+WHERE d.public_id = ?1`
+
+const qInsertDraft = `INSERT INTO drafts(match_id, subject, body, edited_body, generator, fallback_reason, validator_report)
+SELECT m.id, ?2, ?3, '', ?4, ?5, ?6 FROM matches m WHERE m.public_id = ?1`
+
+const qUpdateDraft = `UPDATE drafts
+SET subject = ?2, body = ?3, edited_body = ?4, generator = ?5, fallback_reason = ?6,
+    validator_report = ?7, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE public_id = ?1`
+
+const qUpsertDraftEdits = `UPDATE drafts
+SET subject = ?2, edited_body = ?3, validator_report = ?4,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE public_id = ?1`
+
+const qDraftMatchID = `SELECT id FROM matches WHERE public_id = ?1`
+const qDraftRowID = `SELECT id FROM drafts WHERE public_id = ?1`
+
+const qOutreachForDraft = `SELECT id FROM outreach WHERE draft_id = ?1`
+const qCreateOutreachForDraft = `INSERT INTO outreach(draft_id, status) VALUES (?1, 'drafted')`
+const qSetOutreachStatus = `UPDATE outreach
+SET status = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE draft_id = ?1`
+const qAppendOutreachEvent = `INSERT INTO outreach_events(outreach_id, status, note) VALUES (?1, ?2, ?3)`
+
 // ?1 after-id, ?2 q, ?3 sector, ?4 city, ?5 limit
 const qListStartups = `SELECT ` + startupCols + `
 FROM startups s
